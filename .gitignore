@@ -1,0 +1,10 @@
+.DS_Store
+.tools/
+node_modules/
+dist/
+target/
+gen/schemas/
+apps/desktop/src-tauri/resources/frpc
+apps/desktop/src-tauri/resources/frp-LICENSE
+.env*
+*.log
