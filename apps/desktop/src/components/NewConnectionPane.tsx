@@ -496,8 +496,7 @@ export function NewConnectionPane({
 
               <RelaySection
                 variant="flow"
-                relay={snapshot.relay}
-                official={snapshot.officialRelay}
+                snapshot={snapshot}
                 onSaveRelay={onSaveRelay}
                 onSaved={onNotice}
               />
@@ -858,8 +857,7 @@ export function NewConnectionPane({
 
                 <RelaySection
                   variant="flow"
-                  relay={snapshot.relay}
-                official={snapshot.officialRelay}
+                  snapshot={snapshot}
                   onSaveRelay={onSaveRelay}
                   onSaved={onNotice}
                 />

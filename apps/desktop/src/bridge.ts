@@ -13,6 +13,8 @@ export type Tunnel = {
 export type LinkInput = { url: string; code: string; access: 'approval-required' | 'read-only' }
 export type LinkedEnvironment = { id: string; name: string; reachable: boolean | null; expired: boolean; access: string | null }
 export type Snapshot = {
+  platform: 'macos' | 'linux'
+  hkTokenPresent: boolean | null
   deviceName: string
   t3Version: string | null
   codexVersion: string | null

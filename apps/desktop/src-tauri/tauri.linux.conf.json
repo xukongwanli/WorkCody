@@ -1,0 +1,12 @@
+{
+  "bundle": {
+    "targets": ["deb"],
+    "category": "DeveloperTool",
+    "linux": {
+      "deb": {
+        "section": "devel",
+        "depends": ["curl", "ca-certificates", "xdg-utils"]
+      }
+    }
+  }
+}

@@ -2,7 +2,7 @@ export const enStrings = {
   app: {
     name: 'WorkCody',
     subtitle: 'T3 Code connections',
-    localDeviceFallback: 'This Mac',
+    localDeviceFallback: 'This device',
     loadingSnapshot: 'Checking local T3 Code readiness…',
     snapshotFailedTitle: 'Unable to read local status',
     retry: 'Retry',
@@ -10,11 +10,10 @@ export const enStrings = {
   toolbar: {
     refresh: 'Refresh',
     refreshing: 'Refreshing…',
-    refreshShortcutTitle: 'Refresh local status (⌘R)',
+    refreshShortcutTitle: (linux: boolean) => linux ? 'Refresh local status (Ctrl+R)' : 'Refresh local status (⌘R)',
     openT3: 'Open T3 Code',
-    openT3Title: 'Launch or focus T3 Code',
+    openT3Title: (linux: boolean) => linux ? 'Open the local T3 service in your browser' : 'Launch or focus T3 Code',
     newConnection: 'New Connection',
-    newConnectionShortcutTitle: 'Set up a connection (⌘N)',
     themeGroupLabel: 'Appearance',
     themeSystem: 'Auto',
     themeLight: 'Light',
@@ -26,20 +25,21 @@ export const enStrings = {
     newConnection: 'New Connection',
   },
   readiness: {
-    heading: 'This Mac',
-    subheading: 'This Mac',
+    heading: 'This device',
+    subheading: 'This device',
     overallReady: 'Ready',
     overallAttention: 'Needs attention',
     t3ServiceLabel: 'T3 Local Service',
     t3ServiceReady: (port: number | null) =>
       port !== null ? `Listening · 127.0.0.1:${port}` : 'Running on loopback',
     t3ServiceNotReady: 'Not listening',
+    linuxServiceHint: 'Start T3 Code or run t3 serve in a terminal, then refresh.',
     t3ServiceHintNotReady: 'Open T3 Code to start its local loopback service before pairing.',
     t3CliLabel: 'T3 Code',
     codexLabel: 'Codex',
     versionDetected: (version: string) => (version.startsWith('v') ? version : `v${version}`),
     notDetected: 'Not detected',
-    codexMissingHint: 'Install or sign in to Codex in T3 Code before running delegated tasks on this Mac.',
+    codexMissingHint: 'Install or sign in to Codex in T3 Code before running delegated tasks on this device.',
     frpcLabel: 'Tunnel client',
     frpcAvailable: 'Available',
     frpcUnavailable: 'Not found',
@@ -53,7 +53,17 @@ export const enStrings = {
     label: 'Optional relay',
     officialName: 'Hong Kong',
     restore: 'Use Hong Kong',
-    officialHint: 'Hong Kong is available on authorized development Macs. Your Keychain provides relay access. Share only the tunnel name and its secret with your teammate.',
+    officialHint: 'The Hong Kong relay uses your macOS Keychain. Keep the server token private.',
+    tokenMissing: 'Owner setup required for STCP',
+    tokenSaved: 'Local token file detected',
+    setupCommand: 'workcody --setup-hk',
+    checkCommand: 'workcody --check-hk',
+    setupHint: 'Run in a terminal as your desktop user. Enter the relay token at the hidden prompt, then refresh. This saves a private plaintext file.',
+    checkHint: 'Run in a terminal to verify login. This check opens no tunnel.',
+    tokenBoundary: 'Use the tunnel secret below. Keep the FRP server token and T3 pairing code separate.',
+    copy: 'Copy command',
+    copied: 'Copied',
+    copyFailed: 'Select the command to copy it manually.',
     notConfigured: 'Not configured',
     configuredValue: (host: string, port: number) => `${host}:${port}`,
     setupButton: 'Set up…',
@@ -73,7 +83,7 @@ export const enStrings = {
   },
   connections: {
     outboundHeading: 'Linked Machines',
-    outboundDirectionBadge: 'Outbound · This Mac → Teammate',
+    outboundDirectionBadge: 'Outbound · This device → Teammate',
     outboundDescription:
       'Your agents can send tasks to these machines. Each direction requires its own link.',
     newLinkButton: 'New Connection',
@@ -107,7 +117,7 @@ export const enStrings = {
     subheading:
       'Stopping a tunnel pauses forwarding. T3 permissions stay in place.',
     newTunnelAction: 'Start STCP Tunnel…',
-    emptyText: 'No STCP tunnels running on this Mac.',
+    emptyText: 'No STCP tunnels running on this device.',
     directionSend: 'Send · Local Visitor',
     directionReceive: 'Receive · Host T3',
     statusStarting: 'Starting…',
@@ -128,10 +138,10 @@ export const enStrings = {
     oneWayNotice:
       'To work both ways, set up a second link and review its permissions separately.',
     sendCardTitle: 'Connect to a Teammate',
-    sendCardBadge: 'This Mac → Teammate',
-    sendCardBody: 'Pair with a teammate so T3 Code on this Mac can delegate tasks to their machine.',
-    receiveCardTitle: 'Receive on This Mac',
-    receiveCardBadge: 'Teammate → This Mac',
+    sendCardBadge: 'This device → Teammate',
+    sendCardBody: 'Pair with a teammate so T3 Code on this device can delegate tasks to their machine.',
+    receiveCardTitle: 'Receive on This device',
+    receiveCardBadge: 'Teammate → This device',
     receiveCardBody: 'Expose local T3 if needed, then generate a one-time pairing code in T3 Code.',
 
     transportLabel: 'Connection method',
@@ -142,12 +152,12 @@ export const enStrings = {
     transportStcpHint:
       'Use the same relay, tunnel name and secret as your teammate.',
     frpcMissingWarning:
-      'frpc is not available on this Mac, so STCP tunnels cannot start here. You can still pair using a direct loopback or HTTPS URL.',
+      'frpc is not available on this device, so STCP tunnels cannot start here. You can still pair using a direct loopback or HTTPS URL.',
 
     stcpSendStepTitle: '1. Start Local STCP Visitor Tunnel',
     stcpSendStepBody:
       'Creates a local loopback entry (http://127.0.0.1:<localPort>) connected to your teammate’s STCP tunnel. The STCP secret is separate from T3’s pairing code.',
-    existingSendTunnelsLabel: 'Active visitor tunnels on this Mac:',
+    existingSendTunnelsLabel: 'Active visitor tunnels on this device:',
     useExistingVisitor: (name: string, url: string) => `Use "${name}" (${url})`,
     tunnelNameLabel: 'STCP Tunnel Name',
     tunnelNameSendPlaceholder: 'teammate-t3',
@@ -195,13 +205,13 @@ export const enStrings = {
       'Local T3 service is not ready yet. Open T3 Code so it listens on loopback before your teammate pairs.',
     recheckButton: 'Recheck',
 
-    receiveStep2Title: '2. Choose How Your Teammate Reaches This Mac',
+    receiveStep2Title: '2. Choose How Your Teammate Reaches This device',
     receivePathDirect: 'Direct HTTPS / Existing Forward',
     receivePathStcp: 'Private STCP Tunnel (receive)',
     receiveDirectBody:
-      'If your teammate can already reach this Mac over an approved HTTPS endpoint or existing loopback forward, no STCP receive tunnel is needed—continue to Step 3.',
+      'If your teammate can already reach this device over an approved HTTPS endpoint or existing loopback forward, no STCP receive tunnel is needed—continue to Step 3.',
     receiveStcpBody:
-      'Forwards this Mac’s loopback T3 servicePort through your private FRP relay without opening a public T3 port. Share the STCP tunnel name and secret privately for this direction only.',
+      'Forward this local T3 service through a private tunnel. Share the tunnel name and secret privately for this direction only.',
     generateSecretButton: 'Generate Secret',
     copySecretButton: 'Copy Secret',
     copiedSecretButton: 'Copied',
@@ -212,11 +222,11 @@ export const enStrings = {
     startReceiveTunnelButton: 'Start Receive Tunnel',
     receiveTunnelStartedNotice: (name: string) =>
       `Receive tunnel "${name}" started. Share the tunnel details and a T3 pairing code privately with your teammate.`,
-    activeReceiveTunnelsLabel: 'Running receive tunnels on this Mac',
+    activeReceiveTunnelsLabel: 'Running receive tunnels on this device',
 
     receiveStep3Title: '3. Generate Pairing Code & Manage Access in T3 Code',
     receiveInstructions: [
-      'Open T3 Code on this Mac (or run `t3 pair` in Terminal) to create a one-time pairing code.',
+      'Open T3 Code on this device (or run `t3 pair` in Terminal) to create a one-time pairing code.',
       'Confirm the permission scope before sharing—prefer Supervised, and remember project selection is not OS filesystem isolation.',
       'Send the one-time pairing code privately to your teammate (separate from any STCP tunnel secret).',
       'Approve incoming work and revoke inbound teammate access at any time inside T3 Code.',
@@ -229,9 +239,9 @@ export const enStrings = {
     cancel: 'Cancel',
     unlinkTitle: (name: string) => `Unlink "${name}"?`,
     unlinkDescription: (name: string) =>
-      `This removes the outbound link (This Mac → ${name}) from T3 Code on this Mac. You will need a new one-time pairing code to link to ${name} again.`,
+      `This removes the outbound link (This device → ${name}) from T3 Code on this device. You will need a new one-time pairing code to link to ${name} again.`,
     unlinkFootnote:
-      'If the other Mac is offline, its owner must revoke the session in T3 Code. Tunnels and reverse links are independent.',
+      'If the other device is offline, its owner must revoke the session in T3 Code. Tunnels and reverse links are independent.',
     unlinkConfirm: 'Unlink Machine',
     unlinkingConfirm: 'Unlinking…',
     unlinkedNotice: (name: string) => `Removed "${name}" locally. Remote revocation is unconfirmed. Ask its owner to check T3 Code → Sharing & access.`,
@@ -242,7 +252,7 @@ export const enStrings = {
     stopTunnelDescriptionSend: (localPort: number) =>
       `Closes the local visitor entry http://127.0.0.1:${localPort}. Linked machines using this tunnel will be unreachable until you start the visitor tunnel again.`,
     stopTunnelDescriptionReceive:
-      'Stops forwarding this Mac’s local T3 service to the FRP relay. Teammates connecting through this STCP tunnel will not reach this Mac while stopped.',
+      'Stops forwarding this device’s local T3 service to the FRP relay. Teammates connecting through this STCP tunnel will not reach this device while stopped.',
     stopTunnelFootnote:
       'Stopping a tunnel pauses network forwarding only—it does not revoke T3 Code link authorization.',
     stopTunnelConfirm: 'Stop Tunnel',
@@ -269,7 +279,7 @@ export const enStrings = {
     tunnelSecretInvalid:
       'Use 16–256 printable ASCII characters without spaces or "{{".',
     t3ServiceRequiredForReceive:
-      'Start T3 Code on this Mac so its local loopback service is ready before starting a receive tunnel.',
+      'Start T3 Code on this device so its local loopback service is ready before starting a receive tunnel.',
   },
   errors: {
     genericActionFailed: 'The operation could not be completed.',

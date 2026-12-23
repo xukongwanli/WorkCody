@@ -1,18 +1,42 @@
 import { useEffect, useId, useState, type FormEvent } from 'react'
-import { Server } from 'lucide-react'
-import type { Relay } from '../bridge'
+import { Copy, Server } from 'lucide-react'
+import type { Relay, Snapshot } from '../bridge'
 import { strings } from '../strings'
-import { extractErrorMessage, validateRelayInput } from '../utils'
+import { copyPlainText, extractErrorMessage, validateRelayInput } from '../utils'
 
 export interface RelaySectionProps {
   variant: 'sidebar' | 'flow'
-  relay: Relay | null
-  official: Relay
+  snapshot: Pick<Snapshot, 'relay' | 'officialRelay' | 'platform' | 'hkTokenPresent'>
   onSaveRelay: (relay: Relay) => Promise<void>
   onSaved?: (message: string) => void
 }
 
-export function RelaySection({ variant, relay, official, onSaveRelay, onSaved }: RelaySectionProps) {
+function LinuxRelayHelp({ present }: { present: boolean }) {
+  const [copied, setCopied] = useState<boolean | null>(null)
+  const command = present ? strings.relay.checkCommand : strings.relay.setupCommand
+  return (
+    <div className="relay-help">
+      <strong>{present ? strings.relay.tokenSaved : strings.relay.tokenMissing}</strong>
+      <p className="field-hint">{present ? strings.relay.checkHint : strings.relay.setupHint}</p>
+      <div className="relay-command">
+        <code className="mono selectable">{command}</code>
+        <button
+          type="button"
+          className="btn-inline-copy"
+          onClick={async () => setCopied(await copyPlainText(command))}
+        >
+          <Copy size={12} aria-hidden="true" />
+          <span>{copied ? strings.relay.copied : strings.relay.copy}</span>
+        </button>
+      </div>
+      {copied === false && <span role="status">{strings.relay.copyFailed}</span>}
+      <p className="field-hint">{strings.relay.tokenBoundary}</p>
+    </div>
+  )
+}
+
+export function RelaySection({ variant, snapshot, onSaveRelay, onSaved }: RelaySectionProps) {
+  const { relay, officialRelay: official, platform, hkTokenPresent } = snapshot
   const hostId = useId()
   const portId = useId()
 
@@ -113,6 +137,12 @@ export function RelaySection({ variant, relay, official, onSaveRelay, onSaved }:
           ) : null}
         </div>
 
+        {isOfficial && platform === 'linux' && !showForm && (
+          <p className="readiness-hint">
+            {hkTokenPresent ? strings.relay.tokenSaved : strings.relay.tokenMissing}
+            {!hkTokenPresent && <code className="mono selectable setup-command">{strings.relay.setupCommand}</code>}
+          </p>
+        )}
         {showForm ? (
           <form
             className="relay-inline-form"
@@ -203,7 +233,9 @@ export function RelaySection({ variant, relay, official, onSaveRelay, onSaved }:
           {strings.relay.editButton}
         </button>
       </div>
-      {isOfficial && <p className="field-hint">{strings.relay.officialHint}</p>}
+      {isOfficial && (platform === 'linux'
+        ? <LinuxRelayHelp key={String(hkTokenPresent)} present={hkTokenPresent === true} />
+        : <p className="field-hint">{strings.relay.officialHint}</p>)}
       </>
     )
   }

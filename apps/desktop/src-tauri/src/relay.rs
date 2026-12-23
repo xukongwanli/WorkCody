@@ -1,7 +1,8 @@
-//! One frpc per direction. The relay address and stable port assignments are the
-//! only persisted state. A dropped session always terminates its own child.
+//! One frpc per direction. Relay settings never contain credentials.
+//! A dropped session terminates its own child.
 use crate::{process, t3};
 use command_fds::{CommandFdExt, FdMapping};
+#[cfg(target_os = "macos")]
 use security_framework::passwords::get_generic_password;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -21,6 +22,7 @@ use uuid::Uuid;
 
 const HK: &str = "150.109.74.164";
 const HK_PORT: u16 = 7000;
+#[cfg(target_os = "macos")]
 const KEYCHAIN_SERVICE: &str = "app.workcody.relay";
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
@@ -56,6 +58,17 @@ impl Relay {
         format!("{}:{}", self.host, self.port)
     }
 
+    #[cfg(target_os = "linux")]
+    fn credential(&self) -> Result<Option<Vec<u8>>, String> {
+        // Never send the operator token to a custom host or a different port.
+        if *self == Self::hk() {
+            crate::linux_token::load().map(Some)
+        } else {
+            Ok(None)
+        }
+    }
+
+    #[cfg(target_os = "macos")]
     fn credential(&self) -> Result<Option<Vec<u8>>, String> {
         match get_generic_password(KEYCHAIN_SERVICE, &self.account()) {
             Ok(token) if !token.is_empty() && token.len() <= 4096 => Ok(Some(token)),
@@ -231,7 +244,7 @@ impl Manager {
             file.persist(&self.path)?;
             Ok(())
         };
-        save().map_err(|_| "Could not save relay settings on this Mac.".into())
+        save().map_err(|_| "Could not save relay settings on this device.".into())
     }
 
     pub fn save(&mut self, relay: Relay) -> Result<(), String> {
@@ -333,10 +346,10 @@ impl Manager {
             }
             Direction::Receive => {
                 let (actual, _) = t3::service()
-                    .ok_or("Start T3 Code on this Mac before accepting a connection.")?;
+                    .ok_or("Start T3 Code on this device before accepting a connection.")?;
                 if input.service_port.is_some_and(|port| port != actual) {
                     return Err(
-                        "Port does not match the verified T3 Code service on this Mac.".into(),
+                        "Port does not match the verified T3 Code service on this device.".into(),
                     );
                 }
                 actual
@@ -496,58 +509,57 @@ fn spawn(
     Ok((child, config))
 }
 
-// Operator-only entry point. There is no IPC command to export or replace a credential.
-// Provisioning accepts a pipe from the operator, never a terminal, argument or file path.
-pub fn check_hk(provision: bool) -> Result<(), String> {
-    use std::io::{IsTerminal, Read};
-    let relay = Relay::hk();
-    let binary = std::env::current_exe().map_err(|_| "Cannot locate the application.")?;
-    let resources = binary
-        .parent()
-        .and_then(Path::parent)
-        .ok_or("Cannot locate the app bundle.")?
-        .join("Resources/resources");
+pub fn check_hk(resources: &Path, provision: bool) -> Result<(), String> {
     if !resources.join("hong-kong.crt").is_file() || !resources.join("frpc").is_file() {
         return Err("Run this check from the packaged WorkCody application.".into());
     }
     if provision {
-        match get_generic_password(KEYCHAIN_SERVICE, &relay.account()) {
-            Err(e) if e.code() == -25300 => (),
-            Ok(_) => {
-                return Err(
-                    "Already provisioned. Use --check-hk to verify the saved credential.".into(),
-                )
-            }
-            _ => return Err("Cannot access the login keychain.".into()),
-        }
-        if io::stdin().is_terminal() {
-            return Err("A private input pipe is required.".into());
-        }
-        let mut bytes = Vec::new();
-        io::stdin()
-            .take(4097)
-            .read_to_end(&mut bytes)
-            .map_err(|_| "Could not read the credential pipe.")?;
-        if bytes.is_empty() || bytes.len() > 4096 || bytes.iter().any(|b| b.is_ascii_control()) {
-            return Err("No usable relay credential on the private pipe.".into());
-        }
-        probe(&resources, &bytes)?;
-        security_framework::passwords::set_generic_password(
-            KEYCHAIN_SERVICE,
-            &relay.account(),
-            &bytes,
-        )
-        .map_err(|_| "Login succeeded but Keychain did not save the credential.")?;
-        let saved = relay.credential()?.ok_or("Could not read Keychain.")?;
-        if saved != bytes {
-            return Err("Keychain verification failed.".into());
-        }
-        println!("Hong Kong login verified. This user's Keychain entry was saved and read back.");
-    } else {
-        let saved = relay.credential()?.ok_or("Could not read Keychain.")?;
-        probe(&resources, &saved)?;
-        println!("Hong Kong login verified using Keychain. Control connection closed.");
+        #[cfg(target_os = "linux")]
+        return Err("Use workcody --setup-hk in a terminal on Linux.".into());
+        #[cfg(target_os = "macos")]
+        return provision_mac(resources);
     }
+    let saved = Relay::hk()
+        .credential()?
+        .ok_or("Missing Hong Kong relay credential.")?;
+    probe(resources, &saved)?;
+    println!("Hong Kong login verified using the saved credential. Control connection closed.");
+    Ok(())
+}
+
+// Operator-only entry point. The credential is never sent over IPC.
+#[cfg(target_os = "macos")]
+fn provision_mac(resources: &Path) -> Result<(), String> {
+    use std::io::{IsTerminal, Read};
+    let relay = Relay::hk();
+    match get_generic_password(KEYCHAIN_SERVICE, &relay.account()) {
+        Err(e) if e.code() == -25300 => (),
+        Ok(_) => {
+            return Err(
+                "Already provisioned. Use --check-hk to verify the saved credential.".into(),
+            )
+        }
+        _ => return Err("Cannot access the login keychain.".into()),
+    }
+    if io::stdin().is_terminal() {
+        return Err("A private input pipe is required.".into());
+    }
+    let mut bytes = Vec::new();
+    io::stdin()
+        .take(4097)
+        .read_to_end(&mut bytes)
+        .map_err(|_| "Could not read the credential pipe.")?;
+    if bytes.is_empty() || bytes.len() > 4096 || bytes.iter().any(|b| b.is_ascii_control()) {
+        return Err("No usable relay credential on the private pipe.".into());
+    }
+    probe(resources, &bytes)?;
+    security_framework::passwords::set_generic_password(KEYCHAIN_SERVICE, &relay.account(), &bytes)
+        .map_err(|_| "Login succeeded but Keychain did not save the credential.")?;
+    let saved = relay.credential()?.ok_or("Could not read Keychain.")?;
+    if saved != bytes {
+        return Err("Keychain verification failed.".into());
+    }
+    println!("Hong Kong login verified. This user's Keychain entry was saved and read back.");
     Ok(())
 }
 
@@ -691,6 +703,23 @@ mod tests {
                 .port(),
             port
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn custom_relays_never_read_the_owner_token() {
+        for custom in [
+            Relay {
+                host: "relay.example.org".into(),
+                port: HK_PORT,
+            },
+            Relay {
+                host: HK.into(),
+                port: HK_PORT + 1,
+            },
+        ] {
+            assert!(custom.credential().unwrap().is_none());
+        }
     }
 
     #[test]

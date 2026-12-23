@@ -334,7 +334,7 @@ export function App() {
           <button
             type="button"
             className="btn btn-secondary btn-sm"
-            title={strings.toolbar.refreshShortcutTitle}
+            title={strings.toolbar.refreshShortcutTitle(snapshot?.platform === 'linux')}
             onClick={() => void refreshSnapshot().catch(() => undefined)}
             disabled={refreshing || initialLoading}
           >
@@ -349,7 +349,7 @@ export function App() {
           <button
             type="button"
             className="btn btn-secondary btn-sm"
-            title={strings.toolbar.openT3Title}
+            title={strings.toolbar.openT3Title(snapshot?.platform === 'linux')}
             onClick={() => void handleOpenT3()}
             disabled={openingT3}
           >

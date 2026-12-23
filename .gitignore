@@ -8,3 +8,6 @@ apps/desktop/src-tauri/resources/frpc
 apps/desktop/src-tauri/resources/frp-LICENSE
 .env*
 *.log
+
+# Local relay credential, never a project resource
+hk.token

@@ -123,7 +123,7 @@ pub fn inspect() -> Local {
         device_name: service
             .as_ref()
             .map(|s| s.1.clone())
-            .unwrap_or_else(|| "This Mac".into()),
+            .unwrap_or_else(|| "This device".into()),
         t3_version,
         codex_version,
         service_port: service.as_ref().map(|s| s.0),
@@ -210,6 +210,35 @@ pub fn unlink(id: String) -> Result<bool, String> {
     Ok(text.contains("and ended its session there"))
 }
 
+#[cfg(target_os = "linux")]
+pub fn open() -> Result<(), String> {
+    let (port, _) = service().ok_or(
+        "Start T3 Code on this device first. For a CLI installation, run t3 serve in a terminal.",
+    )?;
+    // The Orin runs the T3 CLI. Open only its verified loopback origin, without
+    // putting any authentication material into a URL or the process list.
+    let url = format!("http://127.0.0.1:{port}/");
+    let mut browser = std::process::Command::new("/usr/bin/xdg-open")
+        .arg(&url)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|_| format!("Open {url} in your desktop browser."))?;
+    use wait_timeout::ChildExt;
+    match browser.wait_timeout(std::time::Duration::from_secs(2)) {
+        Ok(Some(status)) if status.success() => Ok(()),
+        Ok(Some(_)) => Err(format!("Open {url} in your desktop browser.")),
+        _ => {
+            std::thread::spawn(move || {
+                let _ = browser.wait();
+            });
+            Ok(())
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
 pub fn open() -> Result<(), String> {
     for app in ["T3 Code (Beta)", "T3 Code"] {
         if run(Path::new("/usr/bin/open"), &["-a", app], &[], 5).is_ok() {

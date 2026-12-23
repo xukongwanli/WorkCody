@@ -1783,3 +1783,30 @@ input {
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.setup-command {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-primary);
+}
+
+.relay-help {
+  display: grid;
+  gap: 5px;
+  font-size: 12px;
+}
+
+.relay-command {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 7px 10px;
+  border-radius: 6px;
+  background: var(--bg-subtle);
+}
+
+.relay-summary-text {
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}

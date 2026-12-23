@@ -64,7 +64,7 @@ export function ReadinessSidebar({
               </div>
             </div>
             {!snapshot.serviceReady ? (
-              <p className="readiness-hint">{strings.readiness.t3ServiceHintNotReady}</p>
+              <p className="readiness-hint">{snapshot.platform === 'linux' ? strings.readiness.linuxServiceHint : strings.readiness.t3ServiceHintNotReady}</p>
             ) : null}
           </div>
 
@@ -146,8 +146,7 @@ export function ReadinessSidebar({
           <div className="readiness-item">
             <RelaySection
               variant="sidebar"
-              relay={snapshot.relay}
-              official={snapshot.officialRelay}
+              snapshot={snapshot}
               onSaveRelay={onSaveRelay}
               onSaved={onNotice}
             />

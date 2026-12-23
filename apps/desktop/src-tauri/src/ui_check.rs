@@ -1,4 +1,4 @@
-//! Opt-in checks inside the packaged macOS webview. No peers or simulated data.
+//! Opt-in checks inside the packaged desktop webview. No peers or simulated data.
 //! Only reads local state and navigates forms. No action is submitted.
 use std::{sync::mpsc, thread, time::Duration};
 use tauri::{AppHandle, Manager, WebviewWindow};
@@ -73,6 +73,13 @@ fn run(window: &WebviewWindow) -> Result<(), &'static str> {
                 return Err(step);
             }
             thread::sleep(Duration::from_millis(80));
+            #[cfg(target_os = "linux")]
+            if !check(
+                window,
+                r#"!/\bthis Mac\b|Keychain|⌘/i.test(document.body.innerText)"#,
+            ) {
+                return Err("macOS-only copy on Linux");
+            }
             if !check(
                 window,
                 r#"[...document.querySelectorAll('.toolbar,.sidebar,.workspace-scroll')].every(el=>el.scrollWidth<=el.clientWidth+1)"#,

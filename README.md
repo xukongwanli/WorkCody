@@ -1,64 +1,98 @@
-# WorkCody
+# WorkCody 0.1.1
 
-WorkCody is a small English-language connection helper for T3 Code on Apple Silicon Macs. This development preview leaves project selection, approvals, delegation and results in T3 Code. The first screen reads real local state. No sample machines are added.
+WorkCody helps people link T3 Code environments on Apple Silicon Macs and Ubuntu ARM64 desktops, including Jetson AGX Orin. The English UI shows live local readiness, outbound T3 links and managed FRP tunnels. Project selection, approvals, task delegation and results stay in T3 Code.
 
-## Run on this Mac
+## Install on Jetson Orin
 
-Open `dist/WorkCody.app`. Start T3 Code and install its `t3` command. WorkCody also checks for the Codex CLI. A detected version confirms the executable runs. Account access and the ability to perform a task must be checked in T3 Code.
-
-Use **New Connection** to choose which side you are on.
-
-1. For **This Mac → Teammate**, get the target's approved HTTPS origin or an existing local forward and a one-time pairing code. Keep the origin separate from the code. Select **Supervised** or **Read-only**, then **Link Machine**.
-2. For **Teammate → This Mac**, confirm the local T3 service, decide how your teammate will reach it and create a pairing code in T3 Code or with `t3 pair`. Verify who will use it and review the actual permissions before sharing privately. A pairing code is sensitive. The initiating user's selection alone does not enforce an owner-side policy. A project path does not isolate the filesystem.
-3. For two-way work, repeat setup with directions reversed. Use **Open T3 Code** to delegate, review approvals and confirm the target device, project path, revision, uncommitted changes and mounted share.
-4. **Stop Tunnel** stops forwarding for that tunnel. **Unlink Machine** removes a local outbound Link. If T3 cannot confirm remote termination, the owner should revoke the session in **Sharing & access** on the receiving machine. Check other available T3 routes separately.
-
-## Optional relay
-
-The Hong Kong development relay is a preset. Opening WorkCody does not log into FRP. A direct T3 link needs no relay. Custom relays require a matching system-trusted TLS certificate. The bundled public certificate is specific to the Hong Kong preset. Recheck and replace it on certificate rotation.
-
-For STCP, the receiving owner picks a unique name and generates a random tunnel secret. The sender uses the same name, secret and relay. The sender's local visitor listens on loopback. Only the receiving machine's verified T3 loopback port may be forwarded. Each direction requires separate STCP details. Exchange the T3 code privately and separately. A running FRP process does not prove that the other end is ready or that a task can run.
-
-The current Hong Kong instance uses a shared operator credential. The development Mac reads its own Keychain entry for the exact relay. Never distribute this credential to other members. A fresh installation has no relay credentials. The following local diagnostic signs in with the saved credential and immediately disconnects without opening any tunnel.
+Use the Ubuntu ARM64 desktop package. The build targets Ubuntu 22.04 with WebKitGTK 4.1. Run from the directory containing the downloaded package.
 
 ```sh
-./dist/WorkCody.app/Contents/MacOS/workcody --check-hk
+cd ~/Downloads
+sudo apt install ./WorkCody_0.1.1_arm64.deb
 ```
 
-The operator-only provisioning mode accepts a private pipe, checks login before creating a new Keychain item, and refuses to overwrite an existing one. There is no UI to export it. Remove the matching `app.workcody.relay` item in Keychain Access to forget access on this Mac. The ad hoc signature may cause macOS to request access again after a rebuild.
+Launch **WorkCody** from the application menu or run `workcody` in your graphical session as your normal user. Start T3 Code first. For a CLI-only T3 installation with no running service, run `t3 serve` in a separate terminal. WorkCody looks in `~/.local/bin` and `~/.t3/bin` as well as the desktop PATH. **Open T3 Code** on Linux opens the verified local service in your default browser. T3 may ask you to sign in or pair the browser separately.
 
-## Build and verify
+For a direct T3 connection, skip the relay setup. For the Hong Kong development preset, the server owner can run the following commands as their own desktop user. Do not use sudo.
 
-Use Node 22.12+ or 24, npm, a current stable Rust toolchain, and Apple Command Line Tools. Run from the project root.
+```sh
+workcody --setup-hk
+workcody --check-hk
+```
+
+- **Setup** prompts without echoing the input. Paste only the private FRP server token and press Enter. Existing token contents are replaced. Setup saves the file locally without contacting the relay. Do not put the token in a command, repository, shell variable or chat.
+- **Storage** uses a plaintext file at `~/.config/workcody/hk.token`, or `$XDG_CONFIG_HOME/workcody/hk.token` when that variable names an absolute directory. Linux uses no keyring. WorkCody creates a private directory and requires a regular file owned by you with permissions `0600`. A single final newline is accepted. Processes running as your user or root can still read this file. Exclude it from shared backups.
+- **Check** uses the bundled public certificate and FRPC to verify a control login, then disconnects. It creates no visitor, proxy or T3 Link. Refresh WorkCody after setup. The UI only checks local file readiness.
+- **Remove access** by quitting WorkCody and deleting the token file. Removing the package does not erase user configuration. Do not share this operator credential with teammates. The Linux client never uses it for custom servers.
+
+## Install on Apple Silicon
+
+Open `WorkCody_0.1.1_aarch64.dmg` and drag WorkCody into Applications, or open the locally built `dist/WorkCody.app`. This development build is ad hoc signed. It is not notarized. Rebuilding may prompt macOS to authorize Keychain access again.
+
+The development Mac reads a generic password in the current user's login keychain. In **Keychain Access**, search for `app.workcody.relay` and check the account against the selected server and port. The optional command `./dist/WorkCody.app/Contents/MacOS/workcody --check-hk` verifies login without starting a tunnel. The operator-only provisioning mode accepts a private input pipe and refuses to overwrite an existing record. There is no token export in the app.
+
+## Link two T3 environments
+
+A direct HTTPS endpoint or existing local loopback forward needs no WorkCody relay. New installations contain no credentials. The Hong Kong preset uses a pinned public certificate. Check and replace it when the certificate rotates. Custom relays require a certificate trusted by the OS.
+
+For a developer's Mac to send tasks to their Orin over the optional Hong Kong relay, follow this order.
+
+1. On Orin select **New Connection**, choose the receiving direction and select the private STCP tunnel. Confirm the detected T3 service. Pick a unique tunnel name and generate a random tunnel secret. Save these privately before starting. Keep WorkCody open on both devices.
+2. On the Mac choose the sending direction and the same relay. Enter that tunnel name and secret. Start the visitor and use its local loopback address as the target.
+3. On Orin review the permissions and generate a one-time pairing code in T3 Code or run `t3 pair`. Enter just the code in the Mac's pairing field. Use **Supervised** or **Read-only**. A directory choice does not isolate the filesystem. The initiating user's choice alone cannot enforce an owner-side policy.
+4. Confirm the new link in T3 Code. Before delegating, check the target device, project path, revision, uncommitted changes or mounted share. Running FRPC alone does not confirm that the other device can execute a task.
+5. For the opposite direction use separate tunnel details and repeat the authorization. **Stop Tunnel** stops that forward. **Unlink Machine** removes the outbound T3 Link. If the receiver is unavailable, check **Sharing & access** on the receiving device to revoke its session. Other T3 routes may remain available.
+
+The server token authorizes FRP login. The STCP secret connects one direction of a tunnel. T3 issues a separate single-use pairing code. Connecting a client does not require an SSH account on the relay. A team rollout still needs device-specific identities and server-side restrictions.
+
+## Build from source
+
+Use Node 22.12+ or 24, npm and current stable Rust. Both scripts fetch the matching FRPC 0.72.1 release when missing, verify the archive SHA-256 and package the FRP license. Run from the repository root.
+
+**Apple Silicon** requires Apple Command Line Tools. The script also recognizes a project-local Rust installation in `.tools`.
 
 ```sh
 ./scripts/build-mac.sh
 ```
 
-The build script uses a local Rust installation under `.tools` if present. It downloads FRPC 0.72.1 for macOS arm64 from the upstream release when needed and checks the pinned SHA-256 before packaging. The bundle contains the FRP license. The app is signed locally for development. Distribution signing and notarization are pending.
-
-For development on a Mac using the project-local toolchain, first set `CARGO_HOME` and `RUSTUP_HOME` to absolute paths under this project. Omit these exports with a global Rust installation.
+**Ubuntu 22.04 ARM64** requires the build dependencies below. These are unnecessary for installing the finished package. Build on the target architecture with a clean Linux working tree.
 
 ```sh
-export CARGO_HOME="$PWD/.tools/cargo" RUSTUP_HOME="$PWD/.tools/rustup"
-export PATH="$CARGO_HOME/bin:$PATH"
-cd apps/desktop
+sudo apt update
+sudo apt install build-essential curl ca-certificates file pkg-config libssl-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev patchelf
+./scripts/build-linux.sh
+```
+
+The artifacts are written to `dist/`. To force a fresh download of the upstream helper, run `./scripts/prepare-frpc.sh` before building.
+
+## Verification
+
+With the native toolchain on PATH and the matching FRP resources prepared, run these checks from `apps/desktop`.
+
+```sh
 npm run check
 cargo test --release --locked --manifest-path src-tauri/Cargo.toml
 cargo clippy --release --all-targets --all-features --manifest-path src-tauri/Cargo.toml -- -D warnings
 ```
 
-With a running local T3 installation, add `-- --include-ignored` to the test command to check local discovery. To exercise the real macOS webview, run the following from `apps/desktop`. The opt-in check opens both forms at two sizes and then exits. It submits no pairing or tunnel requests. The normal release build excludes this test driver.
+Add `-- --include-ignored` to the test command only with a local T3 Code service and Codex installed. The optional `ui-check` build checks both directions at two window sizes without submitting a pairing or tunnel request. Normal builds exclude this driver.
 
 ```sh
+# Linux ARM64, inside a graphical session
+npm run linux -- --features ui-check
+work=$(mktemp -d)
+dpkg-deb -x src-tauri/target/release/bundle/deb/WorkCody_0.1.1_arm64.deb "$work"
+"$work/usr/bin/workcody" --check-ui
+
+# macOS
 npm run mac -- --features ui-check
 ./src-tauri/target/release/bundle/macos/WorkCody.app/Contents/MacOS/workcody --check-ui
 ```
 
-## Scope and next steps
+## Scope
 
-- `src/bridge.ts` defines the UI contract under `apps/desktop`. English UI copy is in `src/strings.ts`. Native error messages still need translation mapping before adding Chinese.
-- The macOS adapter targets T3 CLI 0.1.17. It checks the live T3 descriptor against the local environment ID, reads outbound links with `t3 environment list --json`, and submits pairing input through a single stdin batch. Runtime metadata is version-dependent. A future T3 change may require updating the adapter.
-- Quit stops managed tunnels during normal shutdown. Saved settings contain the selected address and visitor port assignments. Reopening a tunnel requires its secret again. Network recovery while running depends on FRPC. A changed T3 service port requires a new receive session.
-- Personal invitations, individual relay identities, team discovery, owner-enforced policy, persistent resume, Git and SMB inspection, Linux packaging and multi-device acceptance remain open. A team rollout needs individual credentials and server-side restrictions.
-- Reserve the directed cycle, reverse-only revocation, parallel delegation, real project checks and network-switch tests in `REQUIREMENTS.md` for three actual machines. Do not simulate the third machine on two devices.
+- The adapter targets T3 CLI 0.1.17 and checks local runtime metadata against the live environment ID. CLI changes can require updates. Pairing input goes through stdin.
+- A detected Codex version only confirms the executable runs. Check account access in T3 Code.
+- Normal shutdown stops managed tunnels. Local settings retain relay address and visitor port assignments. Reopening a tunnel requires its secret again. Network recovery while running depends on FRPC.
+- Personal invitations, per-device relay authorization, team discovery, persistent resume, Git and SMB inspection, distribution signing and multi-device acceptance remain open.
+- Reserve the complete directed cycle, independent revocation, parallel delegation, project checks and network-switch scenarios in `REQUIREMENTS.md` for three real machines. Do not simulate a third machine on two devices.

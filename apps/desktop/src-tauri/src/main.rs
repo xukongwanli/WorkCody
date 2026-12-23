@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+mod linux_token;
 mod process;
 mod relay;
 mod t3;
@@ -16,11 +18,28 @@ use tauri::Manager as _;
 type Shared = Arc<Mutex<Manager>>;
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct Snapshot {
+    platform: &'static str,
+    hk_token_present: Option<bool>,
     #[serde(flatten)]
     local: t3::Local,
     #[serde(flatten)]
     relay: relay::View,
+}
+
+impl Snapshot {
+    fn new(local: t3::Local, relay: relay::View) -> Self {
+        Self {
+            platform: std::env::consts::OS,
+            #[cfg(target_os = "linux")]
+            hk_token_present: Some(linux_token::load().is_ok()),
+            #[cfg(target_os = "macos")]
+            hk_token_present: None,
+            local,
+            relay,
+        }
+    }
 }
 
 async fn background<T: Send + 'static>(
@@ -37,7 +56,7 @@ async fn snapshot(state: tauri::State<'_, Shared>) -> Result<Snapshot, String> {
     background(move || {
         let local = t3::inspect();
         let relay = manager.lock().unwrap().view();
-        Ok(Snapshot { local, relay })
+        Ok(Snapshot::new(local, relay))
     })
     .await
 }
@@ -84,9 +103,26 @@ async fn stop_tunnel(id: String, state: tauri::State<'_, Shared>) -> Result<(), 
 }
 
 fn main() {
+    let context = tauri::generate_context!();
+    // CLI helpers run without a display and use the same bundled FRPC as the GUI.
     let option = std::env::args().nth(1);
-    if matches!(option.as_deref(), Some("--check-hk" | "--provision-hk")) {
-        if let Err(error) = relay::check_hk(option.as_deref() == Some("--provision-hk")) {
+    let action = match option.as_deref() {
+        #[cfg(target_os = "linux")]
+        Some("--setup-hk") => Some(linux_token::setup()),
+        Some("--check-hk" | "--provision-hk") => Some(
+            tauri::utils::platform::resource_dir(context.package_info(), &Default::default())
+                .map_err(|_| "Could not locate the WorkCody resources.".to_string())
+                .and_then(|dir| {
+                    relay::check_hk(
+                        &dir.join("resources"),
+                        option.as_deref() == Some("--provision-hk"),
+                    )
+                }),
+        ),
+        _ => None,
+    };
+    if let Some(result) = action {
+        if let Err(error) = result {
             eprintln!("{error}");
             std::process::exit(1);
         }
@@ -122,7 +158,7 @@ fn main() {
             start_tunnel,
             stop_tunnel
         ])
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("Could not initialize WorkCody")
         .run(|app, event| {
             if matches!(event, tauri::RunEvent::Exit) {
@@ -136,7 +172,7 @@ mod tests {
     use super::*;
 
     #[test]
-    #[ignore = "requires this Mac's live T3 Code and Codex installation"]
+    #[ignore = "requires live T3 Code and Codex installation"]
     fn local_installation_responds() {
         let local = t3::inspect();
         assert!(local.t3_version.is_some() && local.codex_version.is_some());
@@ -147,11 +183,7 @@ mod tests {
             dir.path().into(),
             std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("resources"),
         );
-        let value = serde_json::to_value(Snapshot {
-            local,
-            relay: manager.view(),
-        })
-        .unwrap();
+        let value = serde_json::to_value(Snapshot::new(local, manager.view())).unwrap();
         assert_eq!(value["frpcAvailable"], true);
         assert_eq!(value["serviceReady"], true);
         assert!(value["links"].is_array());

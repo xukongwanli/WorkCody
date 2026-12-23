@@ -1,6 +1,6 @@
 {
   "name": "workcody",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "type": "module",
   "scripts": {
@@ -8,7 +8,8 @@
     "check": "tsc --noEmit",
     "build": "npm run check && vite build",
     "tauri": "tauri",
-    "mac": "tauri build --bundles app"
+    "mac": "tauri build --bundles app",
+    "linux": "tauri build --bundles deb"
   },
   "dependencies": {
     "@tauri-apps/api": "^2",
