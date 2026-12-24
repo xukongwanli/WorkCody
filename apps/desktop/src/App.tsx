@@ -19,6 +19,7 @@ import {
   type TunnelInput,
 } from './bridge'
 import { BrandMark } from './components/BrandMark'
+import { AboutWorkCody } from './components/AboutWorkCody'
 import { ConfirmDialog } from './components/ConfirmDialog'
 import { ConnectionsPane } from './components/ConnectionsPane'
 import {
@@ -154,7 +155,7 @@ export function App() {
   // Desktop keyboard shortcuts (⌘R refresh, ⌘N new connection, ⌘1 / ⌘2 switch tabs)
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (pendingUnlink || pendingStopTunnel) {
+      if (pendingUnlink || pendingStopTunnel || document.querySelector('dialog[open]')) {
         return
       }
       if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) {
@@ -286,6 +287,7 @@ export function App() {
           <BrandMark size={25} />
           <div className="toolbar-titles">
             <span className="toolbar-app-name">{strings.app.name}</span>
+            <AboutWorkCody />
             <span className="toolbar-divider" aria-hidden="true">
               ·
             </span>

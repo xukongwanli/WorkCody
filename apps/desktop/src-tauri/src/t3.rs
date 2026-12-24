@@ -218,24 +218,7 @@ pub fn open() -> Result<(), String> {
     // The Orin runs the T3 CLI. Open only its verified loopback origin, without
     // putting any authentication material into a URL or the process list.
     let url = format!("http://127.0.0.1:{port}/");
-    let mut browser = std::process::Command::new("/usr/bin/xdg-open")
-        .arg(&url)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map_err(|_| format!("Open {url} in your desktop browser."))?;
-    use wait_timeout::ChildExt;
-    match browser.wait_timeout(std::time::Duration::from_secs(2)) {
-        Ok(Some(status)) if status.success() => Ok(()),
-        Ok(Some(_)) => Err(format!("Open {url} in your desktop browser.")),
-        _ => {
-            std::thread::spawn(move || {
-                let _ = browser.wait();
-            });
-            Ok(())
-        }
-    }
+    crate::process::open_browser(&url)
 }
 
 #[cfg(target_os = "macos")]

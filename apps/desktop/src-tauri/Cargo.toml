@@ -1,6 +1,6 @@
 [package]
 name = "workcody"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2021"
 publish = false
 authors = ["WorkCody"]
@@ -13,6 +13,7 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+semver = "1"
 url = "2"
 wait-timeout = "0.2"
 uuid = { version = "1", features = ["v4"] }

@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "WorkCody",
-  "version": "0.1.1",
+  "version": "../package.json",
   "identifier": "app.workcody.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",

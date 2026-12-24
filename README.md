@@ -1,6 +1,16 @@
-# WorkCody 0.1.1
+# WorkCody 0.1.2
 
 WorkCody helps people link T3 Code environments on Apple Silicon Macs and Ubuntu ARM64 desktops, including Jetson AGX Orin. The English UI shows live local readiness, outbound T3 links and managed FRP tunnels. Project selection, approvals, task delegation and results stay in T3 Code.
+
+## About WorkCody and updates
+
+Click the version beside **WorkCody** in the toolbar on either platform. On macOS, the **WorkCody** menu also offers **About WorkCody** and **Check for Updates…**.
+
+1. For a private repository, select **Use my GitHub CLI login for private releases**. This requires an installed `gh` signed in to github.com with access to the repository. The choice lasts for the current session. Leave it unchecked for a public check.
+2. Choose **Check for Updates**. The app queries [WorkCody releases](https://github.com/xukongwanli/WorkCody/releases) only on request. It never asks you to paste a GitHub token. Relay credentials and T3 pairing codes are unrelated to version checks.
+3. **Update Available** shows the newer stable version and plain-text release notes. Choose **GitHub Releases** to open the repository in your browser. Download the package for your platform and install it manually. Quit WorkCody before replacing it. Quitting stops managed tunnels.
+
+An anonymous lookup cannot distinguish a private repository from one with no public release. A signed-in check can report that the accessible repository has no stable releases yet. A network or access error leaves the update status unknown.
 
 ## Install on Jetson Orin
 
@@ -8,7 +18,7 @@ Use the Ubuntu ARM64 desktop package. The build targets Ubuntu 22.04 with WebKit
 
 ```sh
 cd ~/Downloads
-sudo apt install ./WorkCody_0.1.1_arm64.deb
+sudo apt install ./WorkCody_0.1.2_arm64.deb
 ```
 
 Launch **WorkCody** from the application menu or run `workcody` in your graphical session as your normal user. Start T3 Code first. For a CLI-only T3 installation with no running service, run `t3 serve` in a separate terminal. WorkCody looks in `~/.local/bin` and `~/.t3/bin` as well as the desktop PATH. **Open T3 Code** on Linux opens the verified local service in your default browser. T3 may ask you to sign in or pair the browser separately.
@@ -27,9 +37,9 @@ workcody --check-hk
 
 ## Install on Apple Silicon
 
-Open `WorkCody_0.1.1_aarch64.dmg` and drag WorkCody into Applications, or open the locally built `dist/WorkCody.app`. This development build is ad hoc signed. It is not notarized. Rebuilding may prompt macOS to authorize Keychain access again.
+Open `WorkCody_0.1.2_aarch64.dmg`, drag WorkCody into Applications and choose **Replace** if prompted. Eject the disk image and launch the copy in Applications. This development build uses an ad hoc signature and has no Apple notarization. macOS may ask you to authorize Keychain access again.
 
-The development Mac reads a generic password in the current user's login keychain. In **Keychain Access**, search for `app.workcody.relay` and check the account against the selected server and port. The optional command `./dist/WorkCody.app/Contents/MacOS/workcody --check-hk` verifies login without starting a tunnel. The operator-only provisioning mode accepts a private input pipe and refuses to overwrite an existing record. There is no token export in the app.
+The development Mac reads a generic password in the current user's login keychain. In **Keychain Access**, search for `app.workcody.relay` and check the account against the selected server and port. The optional command `/Applications/WorkCody.app/Contents/MacOS/workcody --check-hk` verifies login without starting a tunnel. The operator-only provisioning mode accepts a private input pipe and refuses to overwrite an existing record. There is no token export in the app.
 
 ## Link two T3 environments
 
@@ -53,7 +63,10 @@ Use Node 22.12+ or 24, npm and current stable Rust. Both scripts fetch the match
 
 ```sh
 ./scripts/build-mac.sh
+./scripts/check-mac-package.sh
 ```
+
+The macOS script writes only the DMG to `dist/`. After verification it removes the generated Tauri app bundle and the legacy `dist/WorkCody.app`. The script leaves the copy in Applications untouched. The package check mounts the DMG read-only and verifies its version, signature, resources, Applications shortcut and cleanup.
 
 **Ubuntu 22.04 ARM64** requires the build dependencies below. These are unnecessary for installing the finished package. Build on the target architecture with a clean Linux working tree.
 
@@ -63,7 +76,11 @@ sudo apt install build-essential curl ca-certificates file pkg-config libssl-dev
 ./scripts/build-linux.sh
 ```
 
-The artifacts are written to `dist/`. To force a fresh download of the upstream helper, run `./scripts/prepare-frpc.sh` before building.
+The Debian package and SHA-256 file go to `artifacts/linux/`. To force a fresh download of the upstream helper, run `./scripts/prepare-frpc.sh` before building.
+
+## Preparing a release
+
+Keep the versions in `apps/desktop/package.json` and `apps/desktop/src-tauri/Cargo.toml` in sync and refresh both lockfiles. Tauri and the toolbar read the desktop package version. Use a stable semantic version such as `v0.1.2` or `0.1.2` for the GitHub release tag. Attach both installers and put the user-facing changes in the release description. The checker reads the latest published stable release. Drafts, prereleases, tags alone and commits to main do not announce an update.
 
 ## Verification
 
@@ -81,13 +98,15 @@ Add `-- --include-ignored` to the test command only with a local T3 Code service
 # Linux ARM64, inside a graphical session
 npm run linux -- --features ui-check
 work=$(mktemp -d)
-dpkg-deb -x src-tauri/target/release/bundle/deb/WorkCody_0.1.1_arm64.deb "$work"
+dpkg-deb -x src-tauri/target/release/bundle/deb/WorkCody_0.1.2_arm64.deb "$work"
 "$work/usr/bin/workcody" --check-ui
 
 # macOS
 npm run mac -- --features ui-check
 ./src-tauri/target/release/bundle/macos/WorkCody.app/Contents/MacOS/workcody --check-ui
 ```
+
+The macOS UI check above intentionally leaves a development bundle in the Tauri target directory. Finish with `./scripts/build-mac.sh` from the repository root to produce a clean distribution. To exercise release checks in a UI test build, set `WORKCODY_UI_RELEASE` for the test process. Use `public-missing` for an anonymous 404, or `cli-empty`, `cli-current` or `cli-update` for the expected result using the local GitHub CLI. Default UI checks skip GitHub.
 
 ## Scope
 

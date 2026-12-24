@@ -12,6 +12,10 @@ export type Tunnel = {
 }
 export type LinkInput = { url: string; code: string; access: 'approval-required' | 'read-only' }
 export type LinkedEnvironment = { id: string; name: string; reachable: boolean | null; expired: boolean; access: string | null }
+export type ReleaseCheck =
+  | { status: 'available'; version: string; notes: string }
+  | { status: 'current'; version: string }
+  | { status: 'unpublished' }
 export type Snapshot = {
   platform: 'macos' | 'linux'
   hkTokenPresent: boolean | null
@@ -33,6 +37,8 @@ export const api = {
   link: (input: LinkInput) => invoke<void>('link', { input }),
   unlink: (environmentId: string) => invoke<boolean>('unlink', { environmentId }),
   openT3: () => invoke<void>('open_t3'),
+  checkForUpdates: (useCli: boolean) => invoke<ReleaseCheck>('check_for_updates', { useCli }),
+  openReleases: () => invoke<void>('open_releases'),
   saveRelay: (input: Relay) => invoke<void>('save_relay', { input }),
   startTunnel: (input: TunnelInput) => invoke<void>('start_tunnel', { input }),
   stopTunnel: (id: string) => invoke<void>('stop_tunnel', { id }),

@@ -5,6 +5,7 @@ mod relay;
 mod t3;
 #[cfg(feature = "ui-check")]
 mod ui_check;
+mod updates;
 
 use relay::{Manager, Relay, TunnelInput};
 use serde::Serialize;
@@ -72,6 +73,17 @@ async fn unlink(environment_id: String) -> Result<bool, String> {
 }
 
 #[tauri::command]
+async fn check_for_updates(app: tauri::AppHandle, use_cli: bool) -> Result<updates::Check, String> {
+    let current = app.package_info().version.clone();
+    background(move || updates::check(&current, use_cli)).await
+}
+
+#[tauri::command]
+async fn open_releases() -> Result<(), String> {
+    background(updates::open_releases).await
+}
+
+#[tauri::command]
 async fn open_t3() -> Result<(), String> {
     background(t3::open).await
 }
@@ -102,6 +114,47 @@ async fn stop_tunnel(id: String, state: tauri::State<'_, Shared>) -> Result<(), 
     background(move || state.lock().unwrap().stop(&id)).await
 }
 
+#[cfg(target_os = "macos")]
+fn version_menu(app: &tauri::App) -> tauri::Result<()> {
+    use tauri::menu::MenuItem;
+    let Some(menu) = app.menu() else {
+        return Ok(());
+    };
+    let items = menu.items()?;
+    let Some(submenu) = items.first().and_then(|item| item.as_submenu()) else {
+        return Ok(());
+    };
+    // Replace the default About panel so the menu and toolbar share the same state.
+    if submenu
+        .items()?
+        .first()
+        .is_some_and(|item| item.as_predefined_menuitem().is_some())
+    {
+        submenu.remove_at(0)?;
+    }
+    let about = MenuItem::with_id(app, "workcody-about", "About WorkCody", true, None::<&str>)?;
+    let updates = MenuItem::with_id(
+        app,
+        "workcody-updates",
+        "Check for Updates…",
+        true,
+        None::<&str>,
+    )?;
+    submenu.insert_items(&[&about, &updates], 0)?;
+    app.on_menu_event(|app, event| {
+        let script = match event.id().as_ref() {
+            "workcody-about" => "window.dispatchEvent(new Event('workcody-about'))",
+            "workcody-updates" => "window.dispatchEvent(new Event('workcody-updates'))",
+            _ => return,
+        };
+        if let Some(window) = app.get_webview_window("main") {
+            let _ = window.set_focus();
+            let _ = window.eval(script);
+        }
+    });
+    Ok(())
+}
+
 fn main() {
     let context = tauri::generate_context!();
     // CLI helpers run without a display and use the same bundled FRPC as the GUI.
@@ -130,6 +183,8 @@ fn main() {
     }
     tauri::Builder::default()
         .setup(|app| {
+            #[cfg(target_os = "macos")]
+            version_menu(app)?;
             let manager = Manager::load(
                 app.path().app_config_dir()?,
                 app.path().resource_dir()?.join("resources"),
@@ -154,6 +209,8 @@ fn main() {
             link,
             unlink,
             open_t3,
+            check_for_updates,
+            open_releases,
             save_relay,
             start_tunnel,
             stop_tunnel

@@ -91,3 +91,24 @@ pub fn version(path: Option<&Path>) -> Option<String> {
 pub fn read_json(path: &Path) -> Option<serde_json::Value> {
     serde_json::from_slice(&fs::read(path).ok()?).ok()
 }
+
+#[cfg(target_os = "linux")]
+pub fn open_browser(url: &str) -> Result<(), String> {
+    let mut browser = Command::new("/usr/bin/xdg-open")
+        .arg(url)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|_| format!("Open {url} in your desktop browser."))?;
+    match browser.wait_timeout(Duration::from_secs(2)) {
+        Ok(Some(status)) if status.success() => Ok(()),
+        Ok(Some(_)) => Err(format!("Open {url} in your desktop browser.")),
+        _ => {
+            thread::spawn(move || {
+                let _ = browser.wait();
+            });
+            Ok(())
+        }
+    }
+}
