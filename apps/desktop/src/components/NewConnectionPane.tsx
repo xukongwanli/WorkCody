@@ -32,6 +32,8 @@ import {
   validateTunnelName,
   validateTunnelSecret,
 } from '../utils'
+import type { ProfileAction } from './Profiles'
+import type { Preferences } from '../preferences'
 import { RelaySection } from './RelaySection'
 
 export interface NewConnectionPreset {
@@ -41,6 +43,8 @@ export interface NewConnectionPreset {
 }
 
 export interface NewConnectionPaneProps {
+  onProfile: (action: ProfileAction) => void
+  defaults: Preferences
   snapshot: Snapshot
   preset: NewConnectionPreset | null
   refreshing: boolean
@@ -57,6 +61,8 @@ export interface NewConnectionPaneProps {
 }
 
 export function NewConnectionPane({
+  defaults,
+  onProfile,
   snapshot,
   preset,
   refreshing,
@@ -84,9 +90,9 @@ export function NewConnectionPane({
   const supervisedBtnRef = useRef<HTMLButtonElement | null>(null)
   const readOnlyBtnRef = useRef<HTMLButtonElement | null>(null)
 
-  const [direction, setDirection] = useState<Direction>('send')
-  const [sendTransport, setSendTransport] = useState<'direct' | 'stcp'>('direct')
-  const [receivePath, setReceivePath] = useState<'direct' | 'stcp'>('direct')
+  const [direction, setDirection] = useState<Direction>(defaults.direction)
+  const [sendTransport, setSendTransport] = useState<'direct' | 'stcp'>(defaults.transport)
+  const [receivePath, setReceivePath] = useState<'direct' | 'stcp'>(defaults.transport)
 
   // Send STCP visitor state (secret held in transient React state only)
   const [sendTunnelName, setSendTunnelName] = useState('')
@@ -150,6 +156,11 @@ export function NewConnectionPane({
     setShowReceiveSecret(false)
     setCopiedReceiveSecret(false)
   }
+
+  // Never carry a typed secret over to a newly selected relay.
+  useEffect(() => {
+    clearAllSecrets()
+  }, [snapshot.relay?.host, snapshot.relay?.port])
 
   const handleSelectDirection = (next: Direction) => {
     if (next === direction) {
@@ -226,6 +237,7 @@ export function NewConnectionPane({
         direction: 'send',
         name: nameCheck.name,
         secret: secretValue,
+        expectedRelay: snapshot.relay,
       })
       setSendTunnelSecret('')
       setShowSendSecret(false)
@@ -360,6 +372,7 @@ export function NewConnectionPane({
         direction: 'receive',
         name: nameCheck.name,
         secret: secretValue,
+        expectedRelay: snapshot.relay,
         servicePort: snapshot.servicePort,
       })
       setReceiveTunnelSecret('')
@@ -588,6 +601,10 @@ export function NewConnectionPane({
                 ) : null}
 
                 <div className="form-actions">
+                  <button type="button" className="btn btn-ghost save-profile" disabled={!snapshot.relay}
+                    onClick={() => onProfile({mode:'save', profile:{name: sendTunnelName, direction:'send'}})}>
+                    Save Connection
+                  </button>
                   <button
                     type="submit"
                     className="btn btn-secondary"
@@ -971,6 +988,10 @@ export function NewConnectionPane({
                   ) : null}
 
                   <div className="form-actions">
+                    <button type="button" className="btn btn-ghost save-profile" disabled={!snapshot.relay}
+                      onClick={() => onProfile({mode:'save', profile:{name: receiveTunnelName, direction:'receive'}})}>
+                      Save Connection
+                    </button>
                     <button
                       type="submit"
                       className="btn btn-secondary"

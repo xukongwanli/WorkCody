@@ -78,10 +78,12 @@ impl Relay {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct Settings {
     relay: Relay,
     ports: BTreeMap<String, u16>,
+    #[serde(default)]
+    profiles: Vec<Profile>,
 }
 
 impl Default for Settings {
@@ -89,6 +91,7 @@ impl Default for Settings {
         Self {
             relay: Relay::hk(),
             ports: BTreeMap::new(),
+            profiles: Vec::new(),
         }
     }
 }
@@ -100,29 +103,54 @@ pub enum Direction {
     Receive,
 }
 
+// Persist an explicit allowlist. The visitor port lives in the existing
+// relay/name mapping and a receiver always checks the live service again.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Profile {
+    #[serde(default)]
+    id: Option<String>,
+    label: String,
+    name: String,
+    direction: Direction,
+    relay: Relay,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ProfileView {
+    #[serde(flatten)]
+    profile: Profile,
+    local_port: Option<u16>,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TunnelInput {
     direction: Direction,
     name: String,
     secret: String,
+    expected_relay: Relay,
     service_port: Option<u16>,
+}
+
+fn validate_name(name: &str) -> Result<(), String> {
+    if name.is_empty()
+        || name.len() > 64
+        || !name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
+    {
+        return Err(
+            "Use 1–64 letters, digits, dots, hyphens or underscores for the tunnel name.".into(),
+        );
+    }
+    Ok(())
 }
 
 impl TunnelInput {
     fn validate(&self) -> Result<(), String> {
-        if self.name.is_empty()
-            || self.name.len() > 64
-            || !self
-                .name
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-        {
-            return Err(
-                "Use 1–64 letters, digits, dots, hyphens or underscores for the tunnel name."
-                    .into(),
-            );
-        }
+        validate_name(&self.name)?;
         // FRP expands Go templates before parsing the configuration.
         if !(16..=256).contains(&self.secret.len())
             || self.secret.contains("{{")
@@ -216,6 +244,7 @@ pub struct View {
     pub official_relay: Relay,
     pub frpc_available: bool,
     pub tunnels: Vec<Tunnel>,
+    profiles: Vec<ProfileView>,
 }
 
 impl Manager {
@@ -256,11 +285,70 @@ impl Manager {
         }
         let next = Settings {
             relay,
-            ports: self.settings.ports.clone(),
+            ..self.settings.clone()
         };
         self.persist(&next)?;
         self.settings = next;
         Ok(())
+    }
+
+    pub fn save_profile(&mut self, mut input: Profile) -> Result<(), String> {
+        validate_name(&input.name)?;
+        input.label = input.label.trim().to_owned();
+        if !input.relay.valid()
+            || input.label.is_empty()
+            || input.label.len() > 160
+            || input.label.chars().any(char::is_control)
+        {
+            return Err("Enter a valid name and relay for this connection.".into());
+        }
+        let mut next = self.settings.clone();
+        if next.profiles.iter().any(|p| {
+            p.id != input.id
+                && p.relay == input.relay
+                && p.direction == input.direction
+                && p.name == input.name
+        }) {
+            return Err(
+                "This tunnel is already saved. Edit the existing connection instead.".into(),
+            );
+        }
+        if input.id.is_some() {
+            let saved = next
+                .profiles
+                .iter_mut()
+                .find(|p| p.id == input.id)
+                .ok_or("Connection no longer exists.")?;
+            *saved = input;
+        } else {
+            input.id = Some(Uuid::new_v4().to_string());
+            next.profiles.push(input);
+        }
+        self.persist(&next)?;
+        self.settings = next;
+        Ok(())
+    }
+
+    pub fn forget_profile(&mut self, id: String) -> Result<(), String> {
+        let mut next = self.settings.clone();
+        next.profiles.retain(|p| p.id.as_ref() != Some(&id));
+        if next.profiles.len() == self.settings.profiles.len() {
+            return Err("Connection no longer exists.".into());
+        }
+        // Keep port reservations because T3 may still reference them.
+        self.persist(&next)?;
+        self.settings = next;
+        Ok(())
+    }
+
+    pub fn visitor_name(&self, port: u16) -> Option<String> {
+        let prefix = format!("{}/", self.settings.relay.account());
+        self.settings.ports.iter().find_map(|(key, &reserved)| {
+            if reserved != port {
+                return None;
+            }
+            key.strip_prefix(&prefix).map(str::to_owned)
+        })
     }
 
     pub fn view(&mut self) -> View {
@@ -280,6 +368,22 @@ impl Manager {
             official_relay: Relay::hk(),
             frpc_available: self.resources.join("frpc").is_file(),
             tunnels,
+            profiles: self
+                .settings
+                .profiles
+                .iter()
+                .map(|profile| ProfileView {
+                    profile: profile.clone(),
+                    local_port: if profile.direction == Direction::Send {
+                        self.settings
+                            .ports
+                            .get(&format!("{}/{}", profile.relay.account(), profile.name))
+                            .copied()
+                    } else {
+                        None
+                    },
+                })
+                .collect(),
         }
     }
 
@@ -321,6 +425,9 @@ impl Manager {
 
     pub fn start(&mut self, input: TunnelInput) -> Result<String, String> {
         input.validate()?;
+        if input.expected_relay != self.settings.relay {
+            return Err("The selected relay changed. Refresh and verify the connection.".into());
+        }
         if self.closing {
             return Err("WorkCody is quitting.".into());
         }
@@ -608,6 +715,7 @@ mod tests {
             name: "validation-only".into(),
             secret: "not-a-real-secret-123".into(),
             service_port: None,
+            expected_relay: Relay::hk(),
         }
     }
 
@@ -681,6 +789,39 @@ mod tests {
             port: 7000
         }
         .valid());
+    }
+
+    #[test]
+    fn profiles_upgrade_old_settings_and_do_not_store_credentials() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("relay.json");
+        fs::write(&path, r#"{"relay":{"host":"example.org","port":7000},"ports":{"example.org:7000/desk":32123}}"#).unwrap();
+        let load = || Manager::load(dir.path().into(), resources());
+        let mut manager = load();
+        let data = json!({"label":"My desktop","direction":"send","name":"desk","relay":{"host":"example.org","port":7000}});
+        let mut bad = data.clone();
+        bad["secret"] = json!("never-save-this");
+        assert!(serde_json::from_value::<Profile>(bad).is_err());
+        let profile: Profile = serde_json::from_value(data).unwrap();
+        manager.save_profile(profile.clone()).unwrap();
+        assert!(manager.save_profile(profile).is_err());
+        let mut manager = load();
+        let mut entry = manager.view().profiles.pop().unwrap();
+        assert_eq!(entry.local_port, Some(32123));
+        assert_eq!(manager.visitor_name(32123).as_deref(), Some("desk"));
+        entry.profile.label = "Renamed".into();
+        manager.save_profile(entry.profile.clone()).unwrap();
+        assert_eq!(load().view().profiles[0].profile.label, "Renamed");
+        assert!(manager
+            .start(form(Direction::Send))
+            .unwrap_err()
+            .contains("relay changed"));
+        manager.save(Relay::hk()).unwrap();
+        assert!(manager.visitor_name(32123).is_none());
+        assert_eq!(load().view().profiles.len(), 1);
+        manager.forget_profile(entry.profile.id.unwrap()).unwrap();
+        assert!(load().view().profiles.is_empty());
+        assert!(load().settings.ports.values().any(|p| *p == 32123));
     }
 
     #[test]

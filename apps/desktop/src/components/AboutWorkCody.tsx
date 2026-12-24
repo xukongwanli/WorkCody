@@ -1,56 +1,113 @@
 import { useEffect, useRef, useState } from 'react'
-import { ArrowUpCircle, CheckCircle2, ExternalLink, Info, RefreshCw, X } from 'lucide-react'
+import {
+  ArrowUpCircle,
+  CheckCircle2,
+  ExternalLink,
+  Info,
+  RefreshCw,
+  X,
+  Download,
+  Network,
+  Server,
+  SlidersHorizontal,
+} from 'lucide-react'
 import { version } from '../../package.json'
-import { api, type ReleaseCheck } from '../bridge'
+import { api, type Snapshot, type Relay } from '../bridge'
 import { strings } from '../strings'
 import { extractErrorMessage } from '../utils'
 import { BrandMark } from './BrandMark'
+import type { Preferences } from '../preferences'
+import { useUpdates } from '../useUpdates'
+import { RelaySection } from './RelaySection'
+import './settings.css'
+import reactLicense from '../../node_modules/react/LICENSE?raw'
+import lucideLicense from '../../node_modules/lucide-react/LICENSE?raw'
+import tauriLicense from '../../node_modules/@tauri-apps/api/LICENSE-MIT?raw'
+import apacheLicense from '../../node_modules/@tauri-apps/api/LICENSE-APACHE-2.0?raw'
+
+const license = [reactLicense, lucideLicense, tauriLicense, apacheLicense].join('\n\n')
 
 const copy = strings.about
-type CheckState = ReleaseCheck | { status: 'idle' | 'checking' } | { status: 'error'; message: string }
+const sections = [
+  ['General', SlidersHorizontal],
+  ['Connections', Network],
+  ['Relay Server', Server],
+  ['Updates', RefreshCw],
+  ['About', Info],
+] as const
+type Section = (typeof sections)[number][0]
+interface Props {
+  preferences: Preferences
+  change: (patch: Partial<Preferences>) => void
+  snapshot: Snapshot | null
+  onSaveRelay: (relay: Relay) => Promise<void>
+  storageError: boolean
+}
 
-export function AboutWorkCody() {
+export function AboutWorkCody({ preferences, change, snapshot, onSaveRelay, storageError }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
-  const [useCli, setUseCli] = useState(false)
-  const [result, setResult] = useState<CheckState>({ status: 'idle' })
+  const [section, setSection] = useState<Section>('About')
   const [openError, setOpenError] = useState('')
-  const busy = result.status === 'checking'
-  const available = result.status === 'available'
+  const { history, check, download, notify, checking, downloading, saved, error, dismiss } = useUpdates(
+    preferences.frequency,
+  )
+  const result = history.cached
+  const available = result?.status === 'available'
+  const busy = checking || downloading
+
+  function show(page: Section) {
+    if (document.querySelector('.dialog-backdrop, dialog[open]:not(.settings)')) return
+    setSection(page)
+    dialog.current?.showModal()
+  }
 
   useEffect(() => {
     function menuAction(event: Event) {
-      if (document.querySelector('.dialog-backdrop')) return
-      dialog.current?.showModal()
-      if (event.type === 'workcody-updates') {
-        dialog.current?.querySelector<HTMLButtonElement>('#check-updates')?.click()
+      if (event.type === 'workcody-settings') show('General')
+      else if (event.type === 'workcody-about') show('About')
+      else {
+        show('Updates')
+        if (dialog.current?.open) void check(true)
       }
     }
-    window.addEventListener('workcody-about', menuAction)
-    window.addEventListener('workcody-updates', menuAction)
+    const events = ['workcody-about', 'workcody-updates', 'workcody-settings']
+    for (const name of events) window.addEventListener(name, menuAction)
     return () => {
-      window.removeEventListener('workcody-about', menuAction)
-      window.removeEventListener('workcody-updates', menuAction)
+      for (const name of events) window.removeEventListener(name, menuAction)
     }
-  }, [])
-
-  async function check() {
-    if (busy) return
-    setOpenError('')
-    setResult({ status: 'checking' })
-    try {
-      setResult(await api.checkForUpdates(useCli))
-    } catch (error) {
-      setResult({ status: 'error', message: extractErrorMessage(error, copy.failed) })
-    }
-  }
+  }, [check])
 
   async function openReleases() {
     setOpenError('')
     try {
       await api.openReleases()
-    } catch (error) {
-      setOpenError(extractErrorMessage(error, copy.openFailed))
+    } catch (err) {
+      setOpenError(extractErrorMessage(err, copy.openFailed))
     }
+  }
+
+  function option<K extends keyof Preferences>(
+    key: K,
+    title: string,
+    choices: Record<Preferences[K], string>,
+  ) {
+    return (
+      <label className="setting-option">
+        <span>{title}</span>
+        <select
+          className="input"
+          name={key}
+          value={preferences[key]}
+          onChange={(e) => change({ [key]: e.currentTarget.value })}
+        >
+          {Object.entries<string>(choices).map(([value, label]) => (
+            <option key={value} value={value}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+    )
   }
 
   return (
@@ -58,75 +115,226 @@ export function AboutWorkCody() {
       <button
         id="about-workcody"
         type="button"
-        className={available ? 'version-button has-update' : 'version-button'}
-        title={available ? copy.available : copy.title}
-        aria-label={[copy.title, version, available && copy.available].filter(Boolean).join(', ')}
+        className={notify ? 'version-button has-update' : 'version-button'}
+        title={notify ? copy.available : copy.title}
         aria-haspopup="dialog"
-        onClick={() => dialog.current?.showModal()}
+        aria-label={[copy.title, version, notify && copy.available].filter(Boolean).join(', ')}
+        onClick={() => show(notify ? 'Updates' : 'About')}
       >
-        {available ? <ArrowUpCircle size={13} /> : <Info size={13} />}
+        {notify ? <ArrowUpCircle size={13} /> : <Info size={13} />}
         <span className="version-number">v{version}</span>
-        {available && <span>{copy.available}</span>}
+        {notify && <span className="update-label">{copy.available}</span>}
       </button>
 
-      <dialog ref={dialog} className="dialog-sheet about" aria-labelledby="about-title">
-        <header className="dialog-header">
-          <BrandMark size={40} />
-          <div className="dialog-copy">
-            <h2 className="dialog-title" id="about-title">{copy.title}</h2>
-            <span className="installed-version selectable">{copy.installed} · v{version}</span>
+      <dialog ref={dialog} className="settings" aria-labelledby="settings-title">
+        <nav aria-label="Settings">
+          <div className="settings-brand">
+            <BrandMark size={24} /> WorkCody
           </div>
-          <button type="button" className="btn btn-ghost close-about" aria-label={copy.close}
-            onClick={() => dialog.current?.close()}>
-            <X size={16} />
-          </button>
-        </header>
-
-        <div className="about-source">
-          <p className="dialog-description">{copy.source}</p>
-          <label>
-            <input type="checkbox" checked={useCli} disabled={busy}
-              onChange={(event) => {
-                setUseCli(event.target.checked)
-                setResult({ status: 'idle' })
-              }} />
-            {copy.private}
-          </label>
-        </div>
-
-        <div role="status" className="release-result" data-status={result.status}>
-          {result.status === 'error' && <span className="warn-text selectable">{result.message}</span>}
-          {result.status === 'unpublished' && copy.unpublished}
-          {result.status === 'current' && (
-            <strong className="release-heading">
-              <CheckCircle2 size={15} />
-              {result.version === version ? copy.current : copy.latest(result.version)}
-            </strong>
+          {sections.map(([page, Icon]) => (
+            <button
+              key={page}
+              type="button"
+              aria-current={page === section ? 'page' : undefined}
+              onClick={() => setSection(page)}
+            >
+              <Icon size={15} />
+              {page}
+              {page === 'Updates' && notify && <i className="update-dot" />}
+            </button>
+          ))}
+        </nav>
+        <div className="settings-main">
+          <header>
+            <h2 id="settings-title">{section === 'About' ? copy.title : section}</h2>
+            <button
+              type="button"
+              className="btn btn-ghost close-about"
+              aria-label={copy.close}
+              onClick={() => dialog.current?.close()}
+            >
+              <X size={16} />
+            </button>
+          </header>
+          {storageError && (
+            <p role="alert" className="warn-text">
+              Could not save preferences on this device.
+            </p>
           )}
-          {available && (
+
+          {section === 'General' && (
             <>
-              <strong className="release-heading">
-                <ArrowUpCircle size={16} /> {copy.available} · v{result.version}
-              </strong>
-              <h3>{copy.notes}</h3>
-              <div className="release-notes selectable" tabIndex={0}>
-                {result.notes || copy.noNotes}
+              {option('theme', 'Appearance', { system: 'Follow system', light: 'Light', dark: 'Dark' })}
+              {option('start', 'Open at startup', { connections: 'Connections', new: 'New Connection' })}
+              <p className="field-hint">
+                Changes are saved on this device. Opening WorkCody never starts a tunnel automatically.
+              </p>
+            </>
+          )}
+          {section === 'Connections' && (
+            <>
+              {option('direction', 'Default direction', {
+                send: 'Connect to a teammate',
+                receive: 'Receive on this device',
+              })}
+              {option('transport', 'Connection method', {
+                direct: 'Direct T3 URL',
+                stcp: 'Private STCP tunnel',
+              })}
+              {option('refresh', 'Refresh linked devices', {
+                '15': 'Every 15 seconds',
+                '30': 'Every 30 seconds',
+                '60': 'Every minute',
+                manual: 'Manually',
+              })}
+              <p className="field-hint">
+                Defaults apply to the next connection form. Active tunnels are monitored separately.
+              </p>
+            </>
+          )}
+          {section === 'Relay Server' &&
+            (snapshot ? (
+              <>
+                <p className="dialog-description">
+                  Choose the server for private STCP tunnels. Stop active tunnels before switching
+                  servers.
+                </p>
+                <RelaySection variant="flow" snapshot={snapshot} onSaveRelay={onSaveRelay} />
+              </>
+            ) : (
+              <p>Waiting for local settings…</p>
+            ))}
+
+          {(section === 'About' || section === 'Updates') && (
+            <>
+              <div className="settings-version">
+                <BrandMark size={38} />
+                <div>
+                  <strong>WorkCody</strong>
+                  <div className="installed-version selectable">
+                    {copy.installed} · v{version}
+                  </div>
+                </div>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={openReleases}>
+                  {copy.releases} <ExternalLink size={12} />
+                </button>
               </div>
+              {section === 'About' && (
+                <>
+                  <p className="dialog-description">
+                    Link T3 Code environments on your own devices or with teammates. Manage projects,
+                    tasks and approvals in T3 Code.
+                  </p>
+                  <details className="license">
+                    <summary>Open-source licenses</summary>
+                    <p>
+                      WorkCody uses React (MIT), Tauri (MIT or Apache 2.0), Lucide (ISC) and frp (Apache
+                      2.0).
+                    </p>
+                    <pre className="selectable">{license}</pre>
+                  </details>
+                </>
+              )}
+              {section === 'Updates' && (
+                <>
+                  {option('frequency', 'Check for updates', {
+                    daily: 'Daily',
+                    weekly: 'Weekly',
+                    manual: 'Manually',
+                  })}
+                  <p className="field-hint">
+                    Checks the public GitHub release while WorkCody is open. You choose when to download
+                    and install.
+                  </p>
+                </>
+              )}
+              <div className="update-action">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  id="check-updates"
+                  disabled={busy}
+                  onClick={() => {
+                    setSection('Updates')
+                    void check(true)
+                  }}
+                >
+                  <RefreshCw size={13} className={checking ? 'spin' : ''} />
+                  {checking ? copy.checking : copy.check}
+                </button>
+                {history.attempted && (
+                  <span className="field-hint">
+                    Last attempt
+                    <br />
+                    {new Date(history.attempted).toLocaleString()}
+                  </span>
+                )}
+              </div>
+              {(openError || error) && (
+                <div className="warn-text selectable" role="alert">
+                  {openError || error}
+                </div>
+              )}
+              {result && !checking && (
+                <div role="status" className="release-result" data-status={result.status}>
+                  {result.status === 'current' && !error && (
+                    <strong className="release-heading">
+                      <CheckCircle2 size={15} />
+                      {result.version === version ? copy.current : copy.latest(result.version)}
+                    </strong>
+                  )}
+                  {available && (
+                    <>
+                      <strong className="release-heading">
+                        <ArrowUpCircle size={16} /> {copy.available} · v{result.version}
+                      </strong>
+                      <h3>{copy.notes}</h3>
+                      <div className="release-notes selectable" tabIndex={0}>
+                        {result.notes || copy.noNotes}
+                      </div>
+                      {saved ? (
+                        <p className="selectable">SHA-256 verified. Open {saved} to install manually.</p>
+                      ) : result.installer ? (
+                        <>
+                          <p className="field-hint">
+                            {result.installer} · SHA-256 checked before saving to Downloads
+                          </p>
+                          <button
+                            className="btn btn-primary"
+                            disabled={busy}
+                            onClick={() => void download(result)}
+                          >
+                            <Download size={14} />
+                            {downloading ? 'Downloading and verifying…' : 'Download Update'}
+                          </button>
+                        </>
+                      ) : (
+                        <p>No installer with a SHA-256 digest is available for this platform.</p>
+                      )}
+                      {!saved && !busy && (
+                        <div className="dismiss-release">
+                          <button className="btn-link" onClick={() => dismiss(false)}>
+                            Remind Me Later
+                          </button>
+                          <button className="btn-link" onClick={() => dismiss(true)}>
+                            Skip This Version
+                          </button>
+                        </div>
+                      )}
+                      {!notify && !saved && (
+                        <p className="field-hint">
+                          {history.skipped === result.version
+                            ? 'Alerts skipped for this version.'
+                            : 'We’ll remind you in 24 hours.'}
+                        </p>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
             </>
           )}
         </div>
-        {openError && <div className="warn-text selectable" role="alert">{openError}</div>}
-
-        <footer className="dialog-actions">
-          <button type="button" className="btn btn-secondary" onClick={openReleases}>
-            {copy.releases} <ExternalLink size={13} />
-          </button>
-          <button type="button" className="btn btn-primary" id="check-updates"
-            disabled={busy} onClick={check}>
-            <RefreshCw size={13} className={busy ? 'spin' : ''} />
-            {busy ? copy.checking : copy.check}
-          </button>
-        </footer>
       </dialog>
     </>
   )

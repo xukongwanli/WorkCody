@@ -18,6 +18,7 @@ import {
   type Tunnel,
   type TunnelInput,
 } from './bridge'
+import { ProfileEditor, type ProfileAction } from './components/Profiles'
 import { BrandMark } from './components/BrandMark'
 import { AboutWorkCody } from './components/AboutWorkCody'
 import { ConfirmDialog } from './components/ConfirmDialog'
@@ -29,8 +30,8 @@ import {
 import { ReadinessSidebar } from './components/ReadinessSidebar'
 import { strings } from './strings'
 import { extractErrorMessage } from './utils'
+import { loadPreferences, saveLocal, type Preferences } from './preferences'
 
-type ThemeMode = 'system' | 'light' | 'dark'
 type ActiveTab = 'connections' | 'new'
 
 interface BannerMessage {
@@ -39,8 +40,17 @@ interface BannerMessage {
 }
 
 export function App() {
-  const [theme, setTheme] = useState<ThemeMode>('system')
-  const [activeTab, setActiveTab] = useState<ActiveTab>('connections')
+  const [preferences, setPreferences] = useState(loadPreferences)
+  const [storageError, setStorageError] = useState(false)
+  const { theme } = preferences
+  function change(patch: Partial<Preferences>) {
+    const next = { ...preferences, ...patch }
+    setStorageError(!saveLocal('settings', next))
+    setPreferences(next)
+  }
+  const setTheme = (theme: Preferences['theme']) => change({theme})
+  const [activeTab, setActiveTab] = useState<ActiveTab>(preferences.start)
+  const [profileAction, setProfileAction] = useState<ProfileAction | null>(null)
   const [preset, setPreset] = useState<NewConnectionPreset | null>(null)
 
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null)
@@ -143,14 +153,15 @@ export function App() {
     snapshot?.tunnels.some((tunnel) => tunnel.status === 'starting'),
   )
   useEffect(() => {
-    if (!snapshot?.tunnels.length) {
+    const monitorLinks = snapshot?.links.length && preferences.refresh !== 'manual'
+    if (!snapshot?.tunnels.length && !monitorLinks) {
       return
     }
     const interval = window.setInterval(() => {
       void refreshSnapshot({ silent: true }).catch(() => undefined)
-    }, hasStartingTunnel ? 2000 : 10000)
+    }, hasStartingTunnel ? 2000 : snapshot?.tunnels.length ? 10000 : Number(preferences.refresh) * 1000)
     return () => window.clearInterval(interval)
-  }, [hasStartingTunnel, refreshSnapshot, snapshot?.tunnels.length])
+  }, [hasStartingTunnel, refreshSnapshot, snapshot?.tunnels.length, snapshot?.links.length, preferences.refresh])
 
   // Desktop keyboard shortcuts (⌘R refresh, ⌘N new connection, ⌘1 / ⌘2 switch tabs)
   useEffect(() => {
@@ -282,12 +293,16 @@ export function App() {
 
   return (
     <div className="app-shell">
+      {profileAction && snapshot && <ProfileEditor action={profileAction} snapshot={snapshot}
+        close={() => setProfileAction(null)} onChanged={afterChange} onNotice={showNotice}
+        onStartTunnel={handleStartTunnel} onSaveRelay={handleSaveRelay} />}
       <header className="toolbar">
         <div className="toolbar-brand">
           <BrandMark size={25} />
           <div className="toolbar-titles">
             <span className="toolbar-app-name">{strings.app.name}</span>
-            <AboutWorkCody />
+            <AboutWorkCody preferences={preferences} change={change} storageError={storageError}
+              snapshot={snapshot} onSaveRelay={handleSaveRelay} />
             <span className="toolbar-divider" aria-hidden="true">
               ·
             </span>
@@ -508,6 +523,7 @@ export function App() {
                     aria-labelledby="tab-connections"
                   >
                     <ConnectionsPane
+                      onProfile={setProfileAction}
                       snapshot={snapshot}
                       refreshing={refreshing}
                       openingT3={openingT3}
@@ -540,6 +556,8 @@ export function App() {
                 ) : (
                   <div role="tabpanel" id="tabpanel-new" aria-labelledby="tab-new">
                     <NewConnectionPane
+                      defaults={preferences}
+                      onProfile={setProfileAction}
                       snapshot={snapshot}
                       preset={preset}
                       refreshing={refreshing}

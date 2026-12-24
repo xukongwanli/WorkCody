@@ -1,5 +1,5 @@
-//! Opt-in checks inside the desktop webview. Never pairs or opens a tunnel.
-//! Only an explicit WORKCODY_UI_RELEASE expectation submits a release check.
+//! Isolated WebView with a static card fixture. No peers, pairing or FRP login.
+//! WORKCODY_UI_RELEASE can additionally assert a live public GitHub result.
 use std::{sync::mpsc, thread, time::Duration};
 use tauri::{AppHandle, Manager, WebviewWindow};
 
@@ -18,22 +18,24 @@ fn check(window: &WebviewWindow, javascript: &str) -> bool {
         .is_ok_and(|value| value == "true")
 }
 
+pub fn enabled() -> bool {
+    std::env::args().nth(1).as_deref() == Some("--check-ui")
+}
+
+pub fn card_fixture() -> crate::t3::Local {
+    crate::t3::Local {
+        device_name: "UI test".into(), t3_version: None, codex_version: None,
+        service_port: None, service_ready: false, links_error: None,
+        links: crate::t3::parse_links(br#"[{"environmentId":"display-only","label":"A long label for a disconnected device on a narrow screen","urls":["https://example.org"],"access":"read-only","status":"unreachable","lastReachedAt":"2026-12-23T09:30:00Z"}]"#).unwrap(),
+    }
+}
+
 fn check_release(window: &WebviewWindow, expected: &str) -> Result<(), &'static str> {
-    let (via_cli, state) = match expected {
-        "public-missing" => (false, "error"),
-        "cli-empty" => (true, "unpublished"),
-        "cli-update" => (true, "available"),
-        "cli-current" => (true, "current"),
+    let state = match expected {
+        "available" => "available",
+        "current" => "current",
         _ => return Err("unknown release expectation"),
     };
-    if via_cli
-        && !check(
-            window,
-            r#"document.querySelector('.about input').click(); true"#,
-        )
-    {
-        return Err("GitHub CLI option");
-    }
     thread::sleep(Duration::from_millis(100));
     if !check(
         window,
@@ -62,14 +64,6 @@ fn check_release(window: &WebviewWindow, expected: &str) -> Result<(), &'static 
         )
     {
         return Err("update indicator and plain-text notes");
-    }
-    if state == "error"
-        && !check(
-            window,
-            r#"document.querySelector('.release-result').textContent.includes('No public release')"#,
-        )
-    {
-        return Err("public release unavailable");
     }
     Ok(())
 }
@@ -104,6 +98,17 @@ fn run(window: &WebviewWindow) -> Result<(), &'static str> {
             .map_err(|_| "resize")?;
         for (step, script) in [
             (
+                "settings", "document.querySelector('#settings-button').click(); true"
+            ),
+            ("startup preferences", "Boolean(document.querySelector('dialog[open] select[name=start]'))"),
+            ("connection settings", "document.querySelectorAll('dialog nav button')[1].click(); true"),
+            ("default transport", "Boolean(document.querySelector('select[name=transport]'))"),
+            ("relay settings", "document.querySelectorAll('dialog nav button')[2].click(); true"),
+            ("selected relay", "Boolean(document.querySelector('dialog[open] .relay-summary-bar'))"),
+            ("update settings", "document.querySelectorAll('dialog nav button')[3].click(); true"),
+            ("check frequency", "Boolean(document.querySelector('select[name=frequency]'))"),
+            ("close settings", "document.querySelector('.close-about').click(); true"),
+            (
                 "open About WorkCody",
                 r#"document.querySelector('#about-workcody')?.click(); Boolean(document.querySelector('#about-workcody'))"#,
             ),
@@ -121,6 +126,11 @@ fn run(window: &WebviewWindow) -> Result<(), &'static str> {
                 r#"document.querySelector('#tab-connections').click(); true"#,
             ),
             (
+                "open card", "document.querySelector('.device-card-button').click(); true"
+            ),
+            ("device details", "document.querySelectorAll('.device-details .device-status-box').length === 3 && Boolean(document.querySelector('.device-details time'))"),
+            ("back to cards", "document.querySelector('.device-back-btn').click(); true"),
+            (
                 "new link",
                 r#"document.querySelector('#tab-new').click(); true"#,
             ),
@@ -136,6 +146,34 @@ fn run(window: &WebviewWindow) -> Result<(), &'static str> {
                 "relay selection",
                 r#"Boolean(document.querySelector('.relay-summary-bar'))"#,
             ),
+            (
+                "profile form", "document.querySelector('.save-profile').click(); true"
+            ),
+            ("no credentials in saved connection", "Boolean(document.querySelector('.profile-editor[open] input[required]')) && !document.querySelector('.profile-editor input[type=password]')"),
+            ("fill profile", r#"(() => {
+                const field = document.querySelector('.profile-editor input[required]');
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,'desk-visitor');
+                field.dispatchEvent(new Event('input',{bubbles:true}));
+                return true;
+            })()"#),
+            ("save profile", "document.querySelector('.profile-editor button[type=submit]').click(); true"),
+            ("list profiles", "document.querySelector('#tab-connections').click(); true"),
+            ("reconnect prompt", "document.querySelector('.profile-actions .btn-secondary').click(); true"),
+            ("fresh secret required", "document.querySelector('.profile-editor input[type=password]').value === ''"),
+            ("cancel reconnect", "document.querySelector('.profile-editor .btn-secondary').click(); true"),
+            ("edit connection", "document.querySelector('.profile-actions button[aria-label^=Edit]').click(); true"),
+            ("rename profile", r#"(() => {
+                const field = document.querySelector('.profile-editor input');
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,'New display name');
+                field.dispatchEvent(new Event('input',{bubbles:true}));
+                return true;
+            })()"#),
+            ("save changes", "document.querySelector('.profile-editor button[type=submit]').click(); true"),
+            ("renamed connection", "document.querySelector('.profile-row').innerText.includes('New display name')"),
+            ("forget connection", "document.querySelector('.profile-actions button[aria-label^=Forget]').click(); true"),
+            ("confirm forget", "document.querySelector('.profile-editor button[type=submit]').click(); true"),
+            ("link preserved", "!document.querySelector('.profile-row') && !!document.querySelector('.device-card-button')"),
+            ("return to new link", "document.querySelector('#tab-new').click(); true"),
             (
                 "receive option",
                 r#"document.querySelectorAll('.direction-grid button')[1].click(); true"#,
@@ -168,7 +206,7 @@ fn run(window: &WebviewWindow) -> Result<(), &'static str> {
             }
             if !check(
                 window,
-                r#"[...document.querySelectorAll('.toolbar,.sidebar,.workspace-scroll,dialog[open],dialog[open] .release-notes')].every(el=>el.scrollWidth<=el.clientWidth+1)"#,
+                r#"[...document.querySelectorAll('.toolbar,.sidebar,.workspace-scroll,dialog[open],dialog[open] .release-notes,.settings-main,.device-details,.device-card-button')].every(el=>el.scrollWidth<=el.clientWidth+1)"#,
             ) {
                 eprintln!("Horizontal overflow at {width}");
                 return Err(step);

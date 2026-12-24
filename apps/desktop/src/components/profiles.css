@@ -1,0 +1,28 @@
+.profile-row .entity-main {
+  overflow-wrap: anywhere;
+}
+.profile-actions {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+.profile-editor {
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  width: min(430px, 92vw);
+  max-height: 90vh;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-dialog);
+  overflow-wrap: anywhere;
+}
+.profile-editor::backdrop {
+  background: var(--backdrop);
+}
+.profile-editor .btn-link {
+  margin-left: 10px;
+}
+.profile-editor select {
+  font: inherit;
+}

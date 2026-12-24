@@ -1834,29 +1834,8 @@ input {
 
 .version-button.has-update ~ .toolbar-subtitle,
 .version-button.has-update ~ .toolbar-divider,
-dialog.about:not([open]),
 .release-result:empty {
   display: none;
-}
-
-dialog.about {
-  max-height: calc(100vh - 40px);
-  overflow: auto;
-  white-space: normal;
-  overflow-wrap: anywhere;
-  color: var(--text-primary);
-}
-
-dialog.about::backdrop {
-  background: var(--backdrop);
-}
-
-.about .dialog-header {
-  align-items: center;
-}
-
-.about .dialog-title {
-  font-size: 16px;
 }
 
 .installed-version {
@@ -1868,24 +1847,6 @@ dialog.about::backdrop {
   margin-left: auto;
   align-self: flex-start;
   padding: 0 7px;
-}
-
-.about-source {
-  border-top: 1px solid var(--border-hairline);
-  padding-top: 14px;
-}
-
-.about-source label {
-  display: flex;
-  align-items: center;
-  margin-top: 9px;
-  gap: 7px;
-  font-size: 12.5px;
-}
-
-.about-source input {
-  margin: 0;
-  accent-color: var(--accent);
 }
 
 .release-result {
@@ -1918,8 +1879,4 @@ dialog.about::backdrop {
   max-height: min(30vh, 220px);
   line-height: 1.5;
   color: var(--text-secondary);
-}
-
-.about .dialog-actions {
-  justify-content: space-between;
 }

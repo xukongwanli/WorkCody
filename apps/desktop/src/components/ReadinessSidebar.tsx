@@ -1,4 +1,4 @@
-import { Laptop } from 'lucide-react'
+import { Laptop, Settings } from 'lucide-react'
 import type { Relay, Snapshot } from '../bridge'
 import { strings } from '../strings'
 import { RelaySection } from './RelaySection'
@@ -154,9 +154,15 @@ export function ReadinessSidebar({
         </div>
       </div>
 
-      <div className="sidebar-footer-card">
-        <h3 className="sidebar-footer-title">{strings.readiness.boundaryTitle}</h3>
-        <p className="sidebar-footer-body">{strings.readiness.boundaryBody}</p>
+      <div className="sidebar-bottom">
+        <div className="sidebar-footer-card">
+          <h3 className="sidebar-footer-title">{strings.readiness.boundaryTitle}</h3>
+          <p className="sidebar-footer-body">{strings.readiness.boundaryBody}</p>
+        </div>
+        <button type="button" id="settings-button" className="btn btn-ghost"
+          onClick={() => window.dispatchEvent(new Event('workcody-settings'))}>
+          <Settings size={15} /> Settings
+        </button>
       </div>
     </aside>
   )

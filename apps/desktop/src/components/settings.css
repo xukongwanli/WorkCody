@@ -1,0 +1,143 @@
+.sidebar-bottom {
+  display: grid;
+  gap: 10px;
+}
+#settings-button {
+  justify-content: flex-start;
+  padding: 0 8px;
+}
+
+.settings {
+  width: min(700px, 94vw);
+  height: min(482px, 92vh);
+  padding: 0;
+  overflow: hidden;
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  box-shadow: var(--shadow-dialog);
+  white-space: normal;
+}
+.settings[open] {
+  display: grid;
+  grid-template-columns: 164px minmax(0, 1fr);
+}
+.settings::backdrop {
+  background: var(--backdrop);
+}
+.settings nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 16px 10px;
+  background: var(--bg-sidebar);
+  border-right: 1px solid var(--border-hairline);
+}
+.settings-brand,
+.settings nav button {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 9px 10px;
+  font-size: 12.5px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--text-secondary);
+}
+.settings-brand {
+  margin-bottom: 9px;
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 650;
+}
+.settings nav button:hover {
+  background: var(--bg-hover);
+}
+.settings nav [aria-current] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.update-dot {
+  margin-left: auto;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.settings-main {
+  padding: 20px 22px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.settings-main > * + * {
+  margin-top: 14px;
+}
+.settings-main header,
+.settings-version,
+.setting-option,
+.update-action,
+.dismiss-release {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  justify-content: space-between;
+}
+.settings-main header {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border-hairline);
+}
+.settings-main h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 650;
+}
+.setting-option {
+  min-height: 42px;
+  font-size: 13px;
+}
+.setting-option select {
+  width: 207px;
+  font: inherit;
+}
+.settings-version {
+  justify-content: flex-start;
+}
+.settings-version button {
+  margin-left: auto;
+}
+.settings-main .license {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+.settings-main pre {
+  max-height: 135px;
+  overflow-y: auto;
+  white-space: pre-wrap;
+  font: inherit;
+}
+.update-action .field-hint {
+  text-align: right;
+}
+.settings .release-result {
+  overflow-wrap: anywhere;
+}
+.settings .release-result p {
+  margin: 9px 0;
+}
+.dismiss-release {
+  justify-content: flex-start;
+  gap: 18px;
+  margin-top: 12px;
+}
+.settings .release-notes {
+  max-height: 126px;
+}
+@media (max-width: 930px) {
+  .version-button .update-label {
+    display: none;
+  }
+}

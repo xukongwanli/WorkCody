@@ -1,16 +1,28 @@
-# WorkCody 0.1.2
+# WorkCody 0.1.3
 
 WorkCody helps people link T3 Code environments on Apple Silicon Macs and Ubuntu ARM64 desktops, including Jetson AGX Orin. The English UI shows live local readiness, outbound T3 links and managed FRP tunnels. Project selection, approvals, task delegation and results stay in T3 Code.
 
-## About WorkCody and updates
+[Latest public release](https://github.com/xukongwanli/WorkCody/releases/latest) · [Changes in 0.1.3](releases/v0.1.3.md)
 
-Click the version beside **WorkCody** in the toolbar on either platform. On macOS, the **WorkCody** menu also offers **About WorkCody** and **Check for Updates…**.
+## Settings and updates
 
-1. For a private repository, select **Use my GitHub CLI login for private releases**. This requires an installed `gh` signed in to github.com with access to the repository. The choice lasts for the current session. Leave it unchecked for a public check.
-2. Choose **Check for Updates**. The app queries [WorkCody releases](https://github.com/xukongwanli/WorkCody/releases) only on request. It never asks you to paste a GitHub token. Relay credentials and T3 pairing codes are unrelated to version checks.
-3. **Update Available** shows the newer stable version and plain-text release notes. Choose **GitHub Releases** to open the repository in your browser. Download the package for your platform and install it manually. Quit WorkCody before replacing it. Quitting stops managed tunnels.
+Open **Settings** at the bottom of the sidebar. Set the theme, initial screen, default connection direction and method, status refresh interval and preferred relay. Connection defaults apply to new forms. Start and stop tunnels explicitly. WorkCody monitors running tunnels even if you choose manual refresh for linked devices.
 
-An anonymous lookup cannot distinguish a private repository from one with no public release. A signed-in check can report that the accessible repository has no stable releases yet. A network or access error leaves the update status unknown.
+Click the toolbar version or choose **Settings → Updates**. On macOS, the **WorkCody** menu also offers **About WorkCody** and **Check for Updates…**.
+
+- While open, WorkCody checks the latest public GitHub release in the background once per 24 hours by default. Select **Weekly** or **Manually** to change this. No GitHub account or CLI is required.
+- **Update Available** shows the stable version and release notes. **Remind Me Later** pauses the badge for 24 hours. **Skip This Version** suppresses it for this release. A successful manual check shows the result again.
+- **Download Update** downloads the matching ARM64 installer. WorkCody rechecks the release, compares the file size and SHA-256 digest with the public GitHub asset metadata and saves it to Downloads. It preserves a different file with the same name. If GitHub supplies no matching digest or installer, use **GitHub Releases** to review the available files.
+- Integrity checking relies on GitHub metadata. Independent publisher signature verification is still pending. Quit WorkCody before installing manually. Quitting stops managed tunnels.
+- If you are upgrading from 0.1.2, download the matching installer directly from GitHub.
+
+## Devices and saved connections
+
+Select a device card in **Connections** for its environment ID, access, transport, last contact and reported T3 version. The detail view separates the saved T3 link, current reachability and local tunnel status. A running tunnel alone cannot confirm that T3 answers. WorkCody identifies a managed visitor using the loopback port reserved for the selected relay. T3 sometimes omits the remote version or last contact time.
+
+Use **Save Connection** in either STCP form or on a running tunnel. Saved entries store a label, tunnel name, direction and relay. The existing visitor port reservation is reused. A receiver always checks its current T3 service port. To reconnect, select the saved entry, review the relay and enter the STCP secret again. Reconnecting an existing T3 link does not automatically retry pairing.
+
+**Edit** changes the shortcut for future starts. Changing a visitor's name or relay may require a new T3 address. **Forget** removes the shortcut while preserving the port reservation, running tunnel and link. **Stop Tunnel** and **Unlink Machine** remain separate actions. The STCP secret and one-time T3 code are never saved in a profile.
 
 ## Install on Jetson Orin
 
@@ -18,7 +30,7 @@ Use the Ubuntu ARM64 desktop package. The build targets Ubuntu 22.04 with WebKit
 
 ```sh
 cd ~/Downloads
-sudo apt install ./WorkCody_0.1.2_arm64.deb
+sudo apt install ./WorkCody_0.1.3_arm64.deb
 ```
 
 Launch **WorkCody** from the application menu or run `workcody` in your graphical session as your normal user. Start T3 Code first. For a CLI-only T3 installation with no running service, run `t3 serve` in a separate terminal. WorkCody looks in `~/.local/bin` and `~/.t3/bin` as well as the desktop PATH. **Open T3 Code** on Linux opens the verified local service in your default browser. T3 may ask you to sign in or pair the browser separately.
@@ -37,7 +49,7 @@ workcody --check-hk
 
 ## Install on Apple Silicon
 
-Open `WorkCody_0.1.2_aarch64.dmg`, drag WorkCody into Applications and choose **Replace** if prompted. Eject the disk image and launch the copy in Applications. This development build uses an ad hoc signature and has no Apple notarization. macOS may ask you to authorize Keychain access again.
+Open `WorkCody_0.1.3_aarch64.dmg`, drag WorkCody into Applications and choose **Replace** if prompted. Eject the disk image and launch the copy in Applications. This development build uses an ad hoc signature and has no Apple notarization. macOS may ask you to authorize Keychain access again.
 
 The development Mac reads a generic password in the current user's login keychain. In **Keychain Access**, search for `app.workcody.relay` and check the account against the selected server and port. The optional command `/Applications/WorkCody.app/Contents/MacOS/workcody --check-hk` verifies login without starting a tunnel. The operator-only provisioning mode accepts a private input pipe and refuses to overwrite an existing record. There is no token export in the app.
 
@@ -80,25 +92,36 @@ The Debian package and SHA-256 file go to `artifacts/linux/`. To force a fresh d
 
 ## Preparing a release
 
-Keep the versions in `apps/desktop/package.json` and `apps/desktop/src-tauri/Cargo.toml` in sync and refresh both lockfiles. Tauri and the toolbar read the desktop package version. Use a stable semantic version such as `v0.1.2` or `0.1.2` for the GitHub release tag. Attach both installers and put the user-facing changes in the release description. The checker reads the latest published stable release. Drafts, prereleases, tags alone and commits to main do not announce an update.
+On an Apple Silicon Mac with Docker Desktop running, use the following command in the repository root. It updates the desktop package, Rust package and both lockfiles to the given stable version. Omit the argument to rebuild the current version.
+
+```sh
+./scripts/prepare-release.sh 0.1.3
+```
+
+The script runs the frontend, Rust and WebView checks on both platforms, builds the DMG locally and builds the DEB in an Ubuntu ARM64 container. Docker caches the builder image, Cargo registry, Rust target and npm downloads. The container receives an explicit list of build inputs. It has no mount of your home directory. The script leaves installed apps alone and makes no Git changes beyond working-tree file edits.
+
+Review `artifacts/release-v0.1.3/Release-notes.md`. This comes from `releases/v0.1.3.md` or a template if the source file is absent. Create a stable GitHub release tagged `v0.1.3` from your intended commit and paste the notes into the description. Upload both installers and `SHA256SUMS.txt` from the release's `assets/` directory. Mark the release as latest. Publishing is a manual step.
 
 ## Verification
 
 With the native toolchain on PATH and the matching FRP resources prepared, run these checks from `apps/desktop`.
 
 ```sh
+npm test
 npm run check
 cargo test --release --locked --manifest-path src-tauri/Cargo.toml
 cargo clippy --release --all-targets --all-features --manifest-path src-tauri/Cargo.toml -- -D warnings
 ```
 
-Add `-- --include-ignored` to the test command only with a local T3 Code service and Codex installed. The optional `ui-check` build checks both directions at two window sizes without submitting a pairing or tunnel request. Normal builds exclude this driver.
+Two Rust tests are opt-in. Run `tests::local_installation_responds` with a live local T3 service and Codex, and `updates::tests::public_download` with network access. The latter downloads a real release installer into a temporary directory for verification. Pass the test name and `-- --ignored` to the cargo test command.
+
+The optional UI test uses an isolated WebView and temporary configuration, with a static display fixture for a disconnected device. It checks the device card, detail view, settings, both directions and saved connection controls at two window sizes without pairing or starting a tunnel. Normal builds exclude the test driver.
 
 ```sh
 # Linux ARM64, inside a graphical session
 npm run linux -- --features ui-check
 work=$(mktemp -d)
-dpkg-deb -x src-tauri/target/release/bundle/deb/WorkCody_0.1.2_arm64.deb "$work"
+dpkg-deb -x src-tauri/target/release/bundle/deb/WorkCody_0.1.3_arm64.deb "$work"
 "$work/usr/bin/workcody" --check-ui
 
 # macOS
@@ -106,7 +129,7 @@ npm run mac -- --features ui-check
 ./src-tauri/target/release/bundle/macos/WorkCody.app/Contents/MacOS/workcody --check-ui
 ```
 
-The macOS UI check above intentionally leaves a development bundle in the Tauri target directory. Finish with `./scripts/build-mac.sh` from the repository root to produce a clean distribution. To exercise release checks in a UI test build, set `WORKCODY_UI_RELEASE` for the test process. Use `public-missing` for an anonymous 404, or `cli-empty`, `cli-current` or `cli-update` for the expected result using the local GitHub CLI. Default UI checks skip GitHub.
+The macOS UI check above intentionally leaves a development bundle in the Tauri target directory. Finish with `./scripts/build-mac.sh` from the repository root to produce a clean distribution. Set `WORKCODY_UI_RELEASE=current` or `WORKCODY_UI_RELEASE=available` for a live assertion on the public GitHub release. Without this option the tests do not require GitHub to answer.
 
 ## Scope
 

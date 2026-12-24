@@ -3,8 +3,6 @@ import {
   ArrowRight,
   Check,
   Copy,
-  ExternalLink,
-  Link2Off,
   Network,
   Plus,
   RefreshCw,
@@ -13,8 +11,11 @@ import {
 import type { LinkedEnvironment, Snapshot, Tunnel } from '../bridge'
 import { strings } from '../strings'
 import { buildVisitorUrl, copyPlainText } from '../utils'
+import { SavedConnections, type ProfileAction } from './Profiles'
+import { LinkedDevicesView } from './LinkedDevicesView'
 
 export interface ConnectionsPaneProps {
+  onProfile: (action: ProfileAction) => void
   snapshot: Snapshot
   refreshing: boolean
   openingT3: boolean
@@ -27,21 +28,9 @@ export interface ConnectionsPaneProps {
   onRequestStopTunnel: (tunnel: Tunnel) => void
 }
 
-function formatAccessLabel(access: string | null): string {
-  if (!access) {
-    return strings.connections.accessUnspecified
-  }
-  if (access === 'approval-required') {
-    return strings.connections.accessSupervised
-  }
-  if (access === 'read-only') {
-    return strings.connections.accessReadOnly
-  }
-  return access
-}
-
 export function ConnectionsPane({
   snapshot,
+  onProfile,
   refreshing,
   openingT3,
   onRefresh,
@@ -127,85 +116,17 @@ export function ConnectionsPane({
         ) : null}
 
         {snapshot.links.length > 0 ? (
-          <ul className="entity-list" role="list">
-            {snapshot.links.map((env) => {
-              const idCopyKey = `env:${env.id}`
-              const isCopied = copiedKey === idCopyKey
-
-              const isExpired = env.expired
-              let reachClass = 'pill-neutral'
-              let reachLabel = strings.connections.reachableUnknown
-              if (isExpired) {
-                reachClass = 'pill-warn'
-                reachLabel = strings.connections.reachableExpired
-              } else if (env.reachable === true) {
-                reachClass = 'pill-ok'
-                reachLabel = strings.connections.reachableTrue
-              } else if (env.reachable === false) {
-                reachClass = 'pill-err'
-                reachLabel = strings.connections.reachableFalse
-              }
-
-              return (
-                <li key={env.id} className="entity-row">
-                  <div className="entity-main">
-                    <div className="entity-title-line">
-                      <span className="entity-name selectable">{env.name}</span>
-                      <span className={`pill ${reachClass}`}>{reachLabel}</span>
-                      <span className="pill pill-subtle">{formatAccessLabel(env.access)}</span>
-                    </div>
-                    <div className="entity-meta-line">
-                      <span className="meta-caption">{strings.connections.envIdLabel}:</span>
-                      <code className="meta-code selectable">{env.id}</code>
-                      <button
-                        type="button"
-                        className="btn-inline-copy"
-                        onClick={() => handleCopy(idCopyKey, env.id)}
-                        aria-label={`${strings.connections.copyId} ${env.name}`}
-                      >
-                        {isCopied ? (
-                          <>
-                            <Check size={11} aria-hidden="true" />
-                            <span>{strings.connections.copied}</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy size={11} aria-hidden="true" />
-                            <span>{strings.connections.copyId}</span>
-                          </>
-                        )}
-                      </button>
-                    </div>
-                    {isExpired ? (
-                      <p className="tunnel-failed-hint">{strings.connections.expiredHint}</p>
-                    ) : null}
-                  </div>
-
-                  <div className="entity-actions">
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={onOpenT3}
-                      disabled={openingT3}
-                    >
-                      <span>{strings.connections.useInT3}</span>
-                      <ExternalLink size={12} aria-hidden="true" />
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-danger-outline btn-sm"
-                      onClick={() => onRequestUnlink(env)}
-                    >
-                      <Link2Off size={12} aria-hidden="true" />
-                      <span>{strings.connections.unlinkButton}</span>
-                    </button>
-                  </div>
-                </li>
-              )
-            })}
-          </ul>
+          <LinkedDevicesView
+            links={snapshot.links}
+            tunnels={snapshot.tunnels}
+            openingT3={openingT3}
+            onOpenT3={onOpenT3}
+            onRequestUnlink={onRequestUnlink}
+          />
         ) : null}
       </section>
+
+      <SavedConnections snapshot={snapshot} onAction={onProfile} />
 
       <section className="panel" aria-labelledby="active-tunnels-heading">
         <div className="panel-header">
@@ -299,6 +220,10 @@ export function ConnectionsPane({
                   </div>
 
                   <div className="entity-actions">
+                    {!snapshot.profiles.some(p => p.name === tunnel.name && p.direction === tunnel.direction &&
+                      p.relay.host === snapshot.relay?.host && p.relay.port === snapshot.relay.port) &&
+                      <button className="btn btn-ghost btn-sm" onClick={() =>
+                        onProfile({mode:'save',profile:{name:tunnel.name,direction:tunnel.direction}})}>Save Connection</button>}
                     {tunnel.direction === 'send' && tunnel.status === 'running' ? (
                       <button
                         type="button"

@@ -20,7 +20,14 @@ pub struct Local {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Link {
+    pub method: Option<&'static str>,
+    pub tunnel_name: Option<String>,
+    #[serde(skip)]
+    pub visitor_port: Option<u16>,
+    last_connected: Option<String>,
+    t3_version: Option<String>,
     pub id: String,
     pub name: String,
     pub reachable: Option<bool>,
@@ -75,12 +82,38 @@ fn verify_descriptor(bytes: &[u8], expected: &str) -> Option<String> {
     Some(value["label"].as_str()?.to_owned())
 }
 
-fn parse_links(data: &[u8]) -> Option<Vec<Link>> {
+pub(crate) fn parse_links(data: &[u8]) -> Option<Vec<Link>> {
     let rows: Vec<Value> = serde_json::from_slice(data).ok()?;
     rows.into_iter()
         .map(|item| {
             let status = item["status"].as_str();
+            // A list of alternate origins gives no proof of which was used.
+            // Pass only a transport classification to the webview, never URLs.
+            let origin = item["urls"]
+                .as_array()
+                .filter(|urls| urls.len() == 1)
+                .and_then(|urls| urls[0].as_str())
+                .and_then(|raw| endpoint(raw).ok())
+                .and_then(|raw| Url::parse(&raw).ok());
+            let method = origin.as_ref().map(|url| {
+                if url.scheme() == "https" {
+                    "https"
+                } else {
+                    "loopback"
+                }
+            });
+            let visitor_port = origin
+                .filter(|url| url.scheme() == "http" && url.host_str() == Some("127.0.0.1"))
+                .and_then(|url| url.port());
             Some(Link {
+                method,
+                visitor_port,
+                tunnel_name: None,
+                last_connected: item["lastReachedAt"].as_str().map(str::to_owned),
+                t3_version: item["t3Version"]
+                    .as_str()
+                    .and_then(|s| semver::Version::parse(s.trim_start_matches('v')).ok())
+                    .map(|v| v.to_string()),
                 id: item["environmentId"].as_str()?.to_string(),
                 name: item["label"].as_str()?.to_string(),
                 access: item["access"].as_str().map(str::to_owned),
@@ -240,6 +273,18 @@ mod tests {
         assert!(verify_descriptor(data, "other").is_none());
         assert_eq!(verify_descriptor(data, "local").as_deref(), Some("Laptop"));
         assert!(verify_descriptor(b"{}", "").is_none());
+    }
+    #[test]
+    fn metadata_does_not_infer_a_running_tunnel_or_expose_origins() {
+        let links=parse_links(br#"[{"environmentId":"one","label":"Desk","urls":["http://127.0.0.1:12345"],"lastReachedAt":"2026-05-06T03:22:00Z"},{"environmentId":"two","label":"Laptop","urls":["https://example.org","http://127.0.0.1:12345"]}]"#).unwrap();
+        assert_eq!(links[0].visitor_port, Some(12345));
+        assert_eq!(links[0].method, Some("loopback"));
+        assert_eq!(
+            links[0].last_connected.as_deref(),
+            Some("2026-05-06T03:22:00Z")
+        );
+        assert!(links[1].method.is_none());
+        assert!(!serde_json::to_string(&links).unwrap().contains("12345"));
     }
     #[test]
     fn status_is_not_inferred_from_saved_links() {

@@ -55,8 +55,25 @@ async fn background<T: Send + 'static>(
 async fn snapshot(state: tauri::State<'_, Shared>) -> Result<Snapshot, String> {
     let manager = state.inner().clone();
     background(move || {
-        let local = t3::inspect();
-        let relay = manager.lock().unwrap().view();
+        #[cfg(feature = "ui-check")]
+        if ui_check::enabled() {
+            return Ok(Snapshot::new(
+                ui_check::card_fixture(),
+                manager.lock().unwrap().view(),
+            ));
+        }
+        let mut local = t3::inspect();
+        let mut manager = manager.lock().unwrap();
+        for link in &mut local.links {
+            if let Some(name) = link
+                .visitor_port
+                .and_then(|port| manager.visitor_name(port))
+            {
+                link.method = Some("stcp");
+                link.tunnel_name = Some(name);
+            }
+        }
+        let relay = manager.view();
         Ok(Snapshot::new(local, relay))
     })
     .await
@@ -73,9 +90,19 @@ async fn unlink(environment_id: String) -> Result<bool, String> {
 }
 
 #[tauri::command]
-async fn check_for_updates(app: tauri::AppHandle, use_cli: bool) -> Result<updates::Check, String> {
+async fn check_for_updates(app: tauri::AppHandle) -> Result<updates::Check, String> {
     let current = app.package_info().version.clone();
-    background(move || updates::check(&current, use_cli)).await
+    background(move || updates::check(&current)).await
+}
+
+#[tauri::command]
+async fn download_update(app: tauri::AppHandle, version: String) -> Result<String, String> {
+    let current = app.package_info().version.clone();
+    let dir = app
+        .path()
+        .download_dir()
+        .map_err(|_| "Could not locate Downloads.")?;
+    background(move || updates::download(&current, &version, &dir)).await
 }
 
 #[tauri::command]
@@ -92,6 +119,20 @@ async fn open_t3() -> Result<(), String> {
 async fn save_relay(input: Relay, state: tauri::State<'_, Shared>) -> Result<(), String> {
     let state = state.inner().clone();
     background(move || state.lock().unwrap().save(input)).await
+}
+
+#[tauri::command]
+async fn save_profile(
+    input: relay::Profile,
+    state: tauri::State<'_, Shared>,
+) -> Result<(), String> {
+    let state = state.inner().clone();
+    background(move || state.lock().unwrap().save_profile(input)).await
+}
+#[tauri::command]
+async fn forget_profile(id: String, state: tauri::State<'_, Shared>) -> Result<(), String> {
+    let state = state.inner().clone();
+    background(move || state.lock().unwrap().forget_profile(id)).await
 }
 
 #[tauri::command]
@@ -181,18 +222,33 @@ fn main() {
         }
         return;
     }
+    #[cfg(feature = "ui-check")]
+    let context = {
+        let mut context = context;
+        if ui_check::enabled() {
+            context.config_mut().app.windows[0].incognito = true;
+        }
+        context
+    };
     tauri::Builder::default()
         .setup(|app| {
             #[cfg(target_os = "macos")]
             version_menu(app)?;
-            let manager = Manager::load(
-                app.path().app_config_dir()?,
-                app.path().resource_dir()?.join("resources"),
-            );
+            let config = app.path().app_config_dir()?;
+            #[cfg(feature = "ui-check")]
+            let config = if ui_check::enabled() {
+                let dir = tempfile::tempdir()?;
+                let path = dir.path().to_owned();
+                app.manage(dir);
+                path
+            } else {
+                config
+            };
+            let manager = Manager::load(config, app.path().resource_dir()?.join("resources"));
             let state = Arc::new(Mutex::new(manager));
             app.manage(state.clone());
             #[cfg(feature = "ui-check")]
-            if std::env::args().any(|arg| arg == "--check-ui") {
+            if ui_check::enabled() {
                 ui_check::start(app.handle().clone());
             }
             thread::spawn(move || loop {
@@ -210,8 +266,11 @@ fn main() {
             unlink,
             open_t3,
             check_for_updates,
+            download_update,
             open_releases,
             save_relay,
+            save_profile,
+            forget_profile,
             start_tunnel,
             stop_tunnel
         ])
