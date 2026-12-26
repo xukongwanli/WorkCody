@@ -1,56 +1,79 @@
-import { useState } from 'react'
+import { Bookmark, Network, Pencil, Plug, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import type {
+  LinkedEnvironment,
+  LinkInput,
+  Snapshot,
+  Tunnel,
+  VerifiedTunnel,
+} from '../bridge.ts'
+import type { CustomRelay } from '../preferences.ts'
+import { strings } from '../strings.ts'
 import {
-  ArrowRight,
-  Check,
-  Copy,
-  Network,
-  Plus,
-  RefreshCw,
-  Square,
-} from 'lucide-react'
-import type { LinkedEnvironment, Snapshot, Tunnel } from '../bridge'
-import { strings } from '../strings'
-import { buildVisitorUrl, copyPlainText } from '../utils'
-import { SavedConnections, type ProfileAction } from './Profiles'
+  buildPeerGroups,
+  type VerificationRecord,
+} from './connectionWizard.ts'
 import { LinkedDevicesView } from './LinkedDevicesView'
+import type { ProfileAction, ReconnectLegTarget } from './Profiles'
 
 export interface ConnectionsPaneProps {
   onProfile: (action: ProfileAction) => void
   snapshot: Snapshot
+  elapsedSec: number
+  customRelays: readonly CustomRelay[]
+  verifications: Readonly<Record<string, VerificationRecord>>
   refreshing: boolean
   openingT3: boolean
   onRefresh: () => void
   onOpenT3: () => void
   onOpenNewConnection: () => void
-  onOpenNewStcpTunnel: () => void
-  onPairWithVisitorUrl: (visitorUrl: string) => void
+  onVerifyTunnel: (tunnelId: string) => Promise<VerifiedTunnel | null>
+  onLink: (input: LinkInput) => Promise<void>
   onRequestUnlink: (env: LinkedEnvironment) => void
-  onRequestStopTunnel: (tunnel: Tunnel) => void
+  onRequestStopTunnels: (tunnels: Tunnel[], label: string) => void
 }
 
 export function ConnectionsPane({
   snapshot,
+  elapsedSec,
+  customRelays,
+  verifications,
   onProfile,
   refreshing,
   openingT3,
   onRefresh,
   onOpenT3,
   onOpenNewConnection,
-  onOpenNewStcpTunnel,
-  onPairWithVisitorUrl,
+  onVerifyTunnel,
+  onLink,
   onRequestUnlink,
-  onRequestStopTunnel,
+  onRequestStopTunnels,
 }: ConnectionsPaneProps) {
-  const [copiedKey, setCopiedKey] = useState<string | null>(null)
+  const groups = buildPeerGroups(snapshot, customRelays, verifications)
+  const savedGroups = groups.filter((g) => g.profiles.length > 0)
 
-  const handleCopy = async (key: string, value: string) => {
-    const ok = await copyPlainText(value)
-    if (ok) {
-      setCopiedKey(key)
-      window.setTimeout(() => {
-        setCopiedKey((current) => (current === key ? null : current))
-      }, 1600)
+  const buildReconnectTargets = (group: (typeof groups)[number]): ReconnectLegTarget[] => {
+    if (!group.relay) return []
+    const targets: ReconnectLegTarget[] = []
+    if (group.sendLeg && (!group.sendLeg.tunnel || group.sendLeg.tunnel.status === 'failed')) {
+      targets.push({
+        name: group.sendLeg.name,
+        direction: 'send',
+        relay: group.relay,
+        localPort: group.sendLeg.localPort,
+      })
     }
+    if (
+      group.receiveLeg &&
+      (!group.receiveLeg.tunnel || group.receiveLeg.tunnel.status === 'failed')
+    ) {
+      targets.push({
+        name: group.receiveLeg.name,
+        direction: 'receive',
+        relay: group.relay,
+        localPort: null,
+      })
+    }
+    return targets
   }
 
   return (
@@ -60,17 +83,22 @@ export function ConnectionsPane({
           <div className="panel-heading-group">
             <div className="panel-title-row">
               <h2 id="outbound-links-heading" className="panel-title">
-                {strings.connections.outboundHeading}
+                {strings.connections.heading}
               </h2>
-              <span className="count-badge">{snapshot.links.length}</span>
-              <span className="direction-tag">{strings.connections.outboundDirectionBadge}</span>
+              <span className="count-badge">{groups.length}</span>
             </div>
-            <p className="panel-subtitle">{strings.connections.outboundDescription}</p>
+            <p className="panel-subtitle">{strings.connections.description}</p>
           </div>
-          {snapshot.links.length > 0 && <button type="button" className="btn btn-primary btn-sm" onClick={onOpenNewConnection}>
-            <Plus size={14} aria-hidden="true" />
-            <span>{strings.connections.newLinkButton}</span>
-          </button>}
+          {groups.length > 0 ? (
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={onOpenNewConnection}
+            >
+              <Plus size={14} aria-hidden="true" />
+              <span>{strings.connections.newLinkButton}</span>
+            </button>
+          ) : null}
         </div>
 
         {snapshot.linksError ? (
@@ -101,7 +129,7 @@ export function ConnectionsPane({
           </div>
         ) : null}
 
-        {snapshot.links.length === 0 && !snapshot.linksError ? (
+        {groups.length === 0 && !snapshot.linksError ? (
           <div className="empty-card">
             <div className="empty-icon" aria-hidden="true">
               <Network size={20} />
@@ -115,154 +143,130 @@ export function ConnectionsPane({
           </div>
         ) : null}
 
-        {snapshot.links.length > 0 ? (
+        {groups.length > 0 ? (
           <LinkedDevicesView
-            links={snapshot.links}
-            tunnels={snapshot.tunnels}
+            groups={groups}
+            snapshot={snapshot}
+            elapsedSec={elapsedSec}
+            verifications={verifications}
             openingT3={openingT3}
+            refreshing={refreshing}
+            onRefresh={onRefresh}
             onOpenT3={onOpenT3}
+            onVerifyTunnel={onVerifyTunnel}
+            onLink={onLink}
+            onProfile={onProfile}
             onRequestUnlink={onRequestUnlink}
+            onRequestStopTunnels={onRequestStopTunnels}
           />
         ) : null}
       </section>
 
-      <SavedConnections snapshot={snapshot} onAction={onProfile} />
-
-      <section className="panel" aria-labelledby="active-tunnels-heading">
-        <div className="panel-header">
-          <div className="panel-heading-group">
-            <div className="panel-title-row">
-              <h2 id="active-tunnels-heading" className="panel-title">
-                {strings.tunnels.heading}
-              </h2>
-              <span className="count-badge">{snapshot.tunnels.filter(t => t.status === 'running').length} running</span>
-            </div>
-            <p className="panel-subtitle">{strings.tunnels.subheading}</p>
+      {savedGroups.length > 0 ? (
+        <section className="panel" aria-labelledby="saved-title">
+          <div className="panel-title-row">
+            <Bookmark size={15} aria-hidden="true" />
+            <h2 className="panel-title" id="saved-title">
+              Saved Shortcuts
+            </h2>
+            <span className="count-badge">{savedGroups.length}</span>
           </div>
-          <button
-            type="button"
-            className="btn btn-secondary btn-sm"
-            onClick={onOpenNewStcpTunnel}
-          >
-            <span>{strings.tunnels.newTunnelAction}</span>
-          </button>
-        </div>
-
-        {snapshot.tunnels.length === 0 ? (
-          <div className="quiet-empty-row">
-            <span>{strings.tunnels.emptyText}</span>
-          </div>
-        ) : (
           <ul className="entity-list" role="list">
-            {snapshot.tunnels.map((tunnel) => {
-              const visitorUrl = buildVisitorUrl(tunnel.localPort)
-              const urlCopyKey = `tunnel:${tunnel.id}`
-              const isUrlCopied = copiedKey === urlCopyKey
-
-              let statusClass = 'pill-warn'
-              let statusLabel = strings.tunnels.statusStarting
-              if (tunnel.status === 'running') {
-                statusClass = 'pill-ok'
-                statusLabel = strings.tunnels.statusRunning
-              } else if (tunnel.status === 'reconnecting') {
-                statusLabel = strings.tunnels.statusReconnecting
-              } else if (tunnel.status === 'failed') {
-                statusClass = 'pill-err'
-                statusLabel = strings.tunnels.statusFailed
-              }
-
+            {savedGroups.map((group) => {
+              const reconnectTargets = buildReconnectTargets(group)
               return (
-                <li key={tunnel.id} className="entity-row">
+                <li key={group.key} className="entity-row profile-row">
                   <div className="entity-main">
                     <div className="entity-title-line">
-                      <span className="entity-name mono selectable">{tunnel.name}</span>
+                      <strong className="entity-name">{group.displayName}</strong>
                       <span className="direction-tag">
-                        {tunnel.direction === 'send'
-                          ? strings.tunnels.directionSend
-                          : strings.tunnels.directionReceive}
+                        {group.mode === 'two-way'
+                          ? 'Two-way'
+                          : group.mode === 'send'
+                            ? 'Send Tasks'
+                            : 'Receive Tasks'}
                       </span>
-                      <span className={`pill ${statusClass}`}>{statusLabel}</span>
+                      {group.sendLeg?.linkState === 'valid' ? (
+                        <span className="pill pill-ok">T3 Linked</span>
+                      ) : null}
                     </div>
-
-                    <div className="entity-meta-line">
-                      {tunnel.direction === 'send' && tunnel.status === 'running' ? (
-                        <>
-                          <span className="meta-caption">
-                            {strings.tunnels.visitorEndpointLabel}:
-                          </span>
-                          <code className="meta-code selectable">{visitorUrl}</code>
-                          <button
-                            type="button"
-                            className="btn-inline-copy"
-                            onClick={() => handleCopy(urlCopyKey, visitorUrl)}
-                          >
-                            {isUrlCopied ? (
-                              <>
-                                <Check size={11} aria-hidden="true" />
-                                <span>{strings.tunnels.copiedUrl}</span>
-                              </>
-                            ) : (
-                              <>
-                                <Copy size={11} aria-hidden="true" />
-                                <span>{strings.tunnels.copyUrl}</span>
-                              </>
-                            )}
-                          </button>
-                        </>
-                      ) : (
-                        <span className="meta-caption mono selectable">
-                          {tunnel.status === 'running' ? strings.tunnels.receiveEndpointLabel(tunnel.localPort)
-                            : `Loopback port · ${tunnel.localPort}`}
-                        </span>
-                      )}
-                    </div>
-
-                    {tunnel.status === 'failed' ? (
-                      <p className="tunnel-failed-hint">{tunnel.error ?? strings.tunnels.failedHint}</p>
-                    ) : null}
+                    <span className="field-hint">
+                      {group.relayName}
+                      {group.shortId
+                        ? ` · Group ${group.shortId}`
+                        : ` · ${group.profiles[0]?.name}`}
+                    </span>
                   </div>
 
-                  <div className="entity-actions">
-                    {!snapshot.profiles.some(p => p.name === tunnel.name && p.direction === tunnel.direction &&
-                      p.relay.host === snapshot.relay?.host && p.relay.port === snapshot.relay.port) &&
-                      <button className="btn btn-ghost btn-sm" onClick={() =>
-                        onProfile({mode:'save',profile:{name:tunnel.name,direction:tunnel.direction}})}>Save Connection</button>}
-                    {tunnel.status === 'failed' && (
-                      <button className="btn btn-secondary btn-sm" onClick={() => {
-                        if (snapshot.relay) onProfile({
-                          mode: 'reconnect',
-                          profile: { ...tunnel, label: tunnel.name, relay: snapshot.relay },
-                        })
-                      }}>
-                        {strings.app.retry}
-                      </button>
-                    )}
-                    {tunnel.direction === 'send' && tunnel.status === 'running' &&
-                      !snapshot.links.some(link => link.tunnelName === tunnel.name && !link.expired) ? (
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => onPairWithVisitorUrl(visitorUrl)}
-                      >
-                        <span>{strings.tunnels.useForLink}</span>
-                        <ArrowRight size={12} aria-hidden="true" />
-                      </button>
-                    ) : null}
+                  <div className="profile-actions">
                     <button
                       type="button"
-                      className="btn btn-danger-outline btn-sm"
-                      onClick={() => onRequestStopTunnel(tunnel)}
+                      className="btn btn-ghost btn-sm"
+                      aria-label={`Edit ${group.displayName}`}
+                      title="Edit Remark"
+                      onClick={() =>
+                        onProfile({
+                          mode: 'edit',
+                          profiles: group.profiles,
+                          displayName: group.displayName,
+                        })
+                      }
                     >
-                      <Square size={11} aria-hidden="true" />
-                      <span>{strings.tunnels.stopButton}</span>
+                      <Pencil size={14} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      aria-label={`Forget ${group.displayName}`}
+                      title="Forget Shortcut"
+                      onClick={() =>
+                        onProfile({
+                          mode: 'forget',
+                          profiles: group.profiles,
+                          displayName: group.displayName,
+                        })
+                      }
+                    >
+                      <Trash2 size={14} aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      disabled={reconnectTargets.length === 0}
+                      title={
+                        reconnectTargets.length === 0
+                          ? 'All saved directions are already running.'
+                          : 'Reconnect saved STCP tunnel'
+                      }
+                      onClick={() =>
+                        onProfile({
+                          mode: 'reconnect',
+                          targets: reconnectTargets,
+                          displayName: group.displayName,
+                        })
+                      }
+                    >
+                      <Plug size={13} aria-hidden="true" />
+                      <span>{reconnectTargets.length === 0 ? 'Running' : 'Reconnect'}</span>
                     </button>
                   </div>
                 </li>
               )
             })}
           </ul>
-        )}
-      </section>
+        </section>
+      ) : null}
+
+      <div className="form-actions">
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm save-profile"
+          onClick={() => onProfile({ mode: 'save', profile: { name: '', direction: 'send' } })}
+        >
+          <Bookmark size={13} aria-hidden="true" />
+          <span>Add Legacy Shortcut…</span>
+        </button>
+      </div>
 
       <section className="checklist-card" aria-labelledby="checklist-heading">
         <h3 id="checklist-heading" className="checklist-title">

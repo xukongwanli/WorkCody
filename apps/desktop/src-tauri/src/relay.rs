@@ -1,5 +1,6 @@
 //! One frpc per direction. Relay settings never contain credentials.
 //! A dropped session terminates its own child.
+pub mod guest;
 mod health;
 #[cfg(test)]
 mod loopback;
@@ -32,8 +33,11 @@ pub(crate) const HK: &str = "hk.relay.workcody.app";
 pub(crate) const HK_PORT: u16 = 7000;
 #[cfg(target_os = "macos")]
 const KEYCHAIN_SERVICE: &str = "app.workcody.relay";
+#[cfg(target_os = "macos")]
+const GUEST_SERVICE: &str = "app.workcody.guest.v1";
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Relay {
     host: String,
     port: u16,
@@ -71,35 +75,31 @@ impl Relay {
         if crate::ui_check::enabled() {
             return Err("Test fixture has no relay credential.".into());
         }
-        self.load_credential()
-    }
-
-    #[cfg(target_os = "linux")]
-    fn load_credential(&self) -> Result<Option<Vec<u8>>, String> {
-        // Never send the operator token to a custom host or a different port.
-        if *self == Self::legacy() {
-            crate::linux_token::load(true).map(Some).map_err(|_| {
-                "Legacy relay access is missing. Switch to Hong Kong or use Direct.".into()
-            })
-        } else if *self == Self::hk() {
-            crate::linux_token::load(false).map(Some)
-        } else {
-            Ok(None)
+        if *self == Self::legacy()
+            || (self.host.eq_ignore_ascii_case(HK) && self.port == HK_PORT && *self != Self::hk())
+        {
+            return Err("The legacy relay is retired. Select Hong Kong to continue.".into());
         }
-    }
-
-    #[cfg(target_os = "macos")]
-    fn load_credential(&self) -> Result<Option<Vec<u8>>, String> {
+        if *self == Self::hk() {
+            return guest::load()?
+                .map(Some)
+                .ok_or_else(|| "Continue as Guest to access Hong Kong.".into());
+        }
+        #[cfg(target_os = "linux")]
+        return Ok(None);
+        #[cfg(target_os = "macos")]
         match get_generic_password(KEYCHAIN_SERVICE, &self.account()) {
             Ok(token) if !token.is_empty() && token.len() <= 4096 => Ok(Some(token)),
-            Err(e) if e.code() == -25300 && !self.official() => Ok(None),
-            _ => Err("Relay access is missing or locked in macOS Keychain. Use an authorized Mac or choose Direct. Never ask a teammate for the server token.".into()),
+            Err(e) if e.code() == -25300 => Ok(None),
+            _ => Err("Check the custom relay credential in macOS Keychain.".into()),
         }
     }
 }
 
 #[derive(Clone, Serialize, Deserialize)]
 struct Settings {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    schema: Option<u8>,
     relay: Relay,
     ports: BTreeMap<String, u16>,
     #[serde(default)]
@@ -109,6 +109,7 @@ struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            schema: Some(1),
             relay: Relay::hk(),
             ports: BTreeMap::new(),
             profiles: Vec::new(),
@@ -145,7 +146,7 @@ struct ProfileView {
 }
 
 #[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct TunnelInput {
     direction: Direction,
     name: String,
@@ -212,6 +213,7 @@ pub struct Manager {
     backup: Option<Settings>,
     settings_error: Option<String>,
     credential: Credential,
+    access: guest::Access,
     login: LastLogin,
     testing: bool,
     sessions: BTreeMap<String, Session>,
@@ -227,6 +229,8 @@ pub struct View {
     settings_error: Option<String>,
     credential: &'static str,
     authentication: Option<Login>,
+    guest: Option<guest::Grant>,
+    guest_error: Option<String>,
     pub frpc_available: bool,
     pub tunnels: Vec<Tunnel>,
     profiles: Vec<ProfileView>,
@@ -238,7 +242,7 @@ impl View {
         if self.relay == self.official_relay {
             self.credential == "saved"
         } else {
-            crate::linux_token::load(false).is_ok()
+            crate::linux_token::load().is_ok_and(|t| t.is_some())
         }
     }
 }
@@ -257,6 +261,7 @@ impl Manager {
             backup,
             settings_error,
             credential: Credential::default(),
+            access: guest::Access::default(),
             login: LastLogin::default(),
             testing: false,
             sessions: BTreeMap::new(),
@@ -286,6 +291,9 @@ impl Manager {
         if !relay.valid() {
             return Err("Check the relay host and TCP port.".into());
         }
+        if self.access.blocks_switch() && relay != self.settings.relay {
+            return Err("Wait for the current Guest request before switching servers.".into());
+        }
         if !self.sessions.is_empty() && relay != self.settings.relay {
             return Err("Stop all tunnels before changing the relay.".into());
         }
@@ -296,6 +304,7 @@ impl Manager {
         self.persist(&next)?;
         if next.relay != self.settings.relay {
             self.credential = Credential::default();
+            self.access = guest::Access::default();
             self.login = LastLogin::default();
         }
         self.settings = next;
@@ -307,7 +316,7 @@ impl Manager {
         input.label = input.label.trim().to_owned();
         if !input.relay.valid()
             || input.label.is_empty()
-            || input.label.len() > 160
+            || input.label.chars().count() > 160
             || input.label.chars().any(char::is_control)
         {
             return Err("Enter a valid name and relay for this connection.".into());
@@ -351,6 +360,22 @@ impl Manager {
         Ok(())
     }
 
+    pub fn visitor_port(&self, id: &str) -> Result<u16, String> {
+        self.require_guest()?;
+        let s = self
+            .sessions
+            .get(id)
+            .ok_or("This tunnel stopped. Reconnect and verify the target again.")?;
+        if self.closing
+            || s.direction != Direction::Send
+            || s.status().0 != Status::Running
+            || self.visitor_name(s.port).as_deref() != Some(&s.name)
+        {
+            return Err("Verify the running Send Tasks tunnel on the selected relay.".into());
+        }
+        Ok(s.port)
+    }
+
     pub fn visitor_name(&self, port: u16) -> Option<String> {
         let prefix = format!("{}/", self.settings.relay.port_namespace());
         self.settings.ports.iter().find_map(|(key, &reserved)| {
@@ -385,6 +410,8 @@ impl Manager {
             settings_error: self.settings_error.clone(),
             credential: self.credential.label(),
             authentication: self.login.lock().unwrap().clone(),
+            guest: self.access.current(),
+            guest_error: self.access.error.clone(),
             frpc_available: self.resources.join("frpc").is_file(),
             tunnels,
             profiles: self
@@ -466,6 +493,7 @@ impl Manager {
             return Err("Reinstall WorkCody with its FRP helper.".into());
         }
         self.sync_credential();
+        self.require_guest()?;
         let credential = self.settings.relay.credential().inspect_err(|error| {
             *self.login.lock().unwrap() = Some(Login::new(Instant::now(), Some(error.clone())));
         })?;
@@ -491,7 +519,7 @@ impl Manager {
                 actual
             }
         };
-        let public = client_config(&self.settings.relay, &self.resources, credential.is_some());
+        let public = client_config(&self.settings.relay, &self.resources, credential.as_deref());
         let private = input.private_config(port);
         drop(reserved);
         let (child, config) = spawn(
@@ -521,6 +549,7 @@ impl Manager {
 
     // A previous T3 port can be acquired by a different process after T3 quits.
     pub fn maintain(&mut self, service_port: Option<u16>) {
+        self.enforce_guest();
         self.sync_credential();
         for session in self.sessions.values() {
             session.maintain(service_port);
@@ -544,7 +573,7 @@ impl Manager {
     }
 }
 
-fn client_config(relay: &Relay, resources: &Path, auth: bool) -> Value {
+fn client_config(relay: &Relay, resources: &Path, token: Option<&[u8]>) -> Value {
     let mut tls = json!({"enable":true,"serverName":relay.host});
     if *relay == Relay::legacy() {
         tls["trustedCaFile"] = json!(resources.join("hong-kong-legacy.crt"));
@@ -559,7 +588,11 @@ fn client_config(relay: &Relay, resources: &Path, auth: bool) -> Value {
         "log":{"to":"console","level":"info","disablePrintColor":true},
         "includes":["/dev/stdin"]
     });
-    if auth {
+    if let Some(bytes) = token {
+        if *relay == Relay::hk() {
+            // Only the public ID selects the guest. FRPC signs with the token on fd 3.
+            public["metadatas"] = json!({"guest":guest::selector(bytes)});
+        }
         public["auth"] = json!({
             "method":"token","additionalScopes":["HeartBeats","NewWorkConns"],
             "tokenSource":{"type":"file","file":{"path":"/dev/fd/3"}}
@@ -614,57 +647,12 @@ fn spawn(
     Ok((child, config))
 }
 
-pub fn check_hk(resources: &Path, provision: bool) -> Result<(), String> {
-    if !resources.join("hong-kong.crt").is_file() || !resources.join("frpc").is_file() {
-        return Err("Run this check from the packaged WorkCody application.".into());
-    }
-    if provision {
-        #[cfg(target_os = "linux")]
-        return Err("Use workcody --setup-hk in a terminal on Linux.".into());
-        #[cfg(target_os = "macos")]
-        return provision_mac(resources);
-    }
+pub fn check_hk(resources: &Path) -> Result<(), String> {
     let saved = Relay::hk()
         .credential()?
-        .ok_or("Missing Hong Kong relay credential.")?;
+        .ok_or("Missing Hong Kong guest access.")?;
     probe(resources, &Relay::hk(), Some(&saved))?;
-    println!("Hong Kong login verified using the saved credential. Control connection closed.");
-    Ok(())
-}
-
-// Operator-only entry point. The credential is never sent over IPC.
-#[cfg(target_os = "macos")]
-fn provision_mac(resources: &Path) -> Result<(), String> {
-    use std::io::{IsTerminal, Read};
-    let relay = Relay::hk();
-    match get_generic_password(KEYCHAIN_SERVICE, &relay.account()) {
-        Err(e) if e.code() == -25300 => (),
-        Ok(_) => {
-            return Err(
-                "Already provisioned. Use --check-hk to verify the saved credential.".into(),
-            )
-        }
-        _ => return Err("Cannot access the login keychain.".into()),
-    }
-    if io::stdin().is_terminal() {
-        return Err("A private input pipe is required.".into());
-    }
-    let mut bytes = Vec::new();
-    io::stdin()
-        .take(4097)
-        .read_to_end(&mut bytes)
-        .map_err(|_| "Could not read the credential pipe.")?;
-    if bytes.is_empty() || bytes.len() > 4096 || bytes.iter().any(|b| b.is_ascii_control()) {
-        return Err("No usable relay credential on the private pipe.".into());
-    }
-    probe(resources, &relay, Some(&bytes))?;
-    security_framework::passwords::set_generic_password(KEYCHAIN_SERVICE, &relay.account(), &bytes)
-        .map_err(|_| "Login succeeded but Keychain did not save the credential.")?;
-    let saved = relay.credential()?.ok_or("Could not read Keychain.")?;
-    if saved != bytes {
-        return Err("Keychain verification failed.".into());
-    }
-    println!("Hong Kong login verified. This user's Keychain entry was saved and read back.");
+    println!("Hong Kong login verified. Control connection closed.");
     Ok(())
 }
 
@@ -699,7 +687,8 @@ mod tests {
         ] {
             for direction in [Direction::Receive, Direction::Send] {
                 let input = form(direction);
-                let public = client_config(&relay, &resources(), true);
+                let public =
+                    client_config(&relay, &resources(), Some(b"validation-only-credential"));
                 let private = input.private_config(45217);
                 let (mut child, config) = spawn(
                     &resources(),
@@ -725,7 +714,7 @@ mod tests {
 
     #[test]
     fn reject_invalid_included_configuration() {
-        let public = client_config(&Relay::hk(), &resources(), false);
+        let public = client_config(&Relay::hk(), &resources(), None);
         let (mut child, _config) = spawn(
             &resources(),
             &public,
@@ -838,15 +827,23 @@ mod tests {
             host: "relay.example.org".into(),
             port: 7000,
         };
-        let cfg = client_config(&custom, &resources(), false);
+        let cfg = client_config(&custom, &resources(), None);
         assert_eq!(cfg["transport"]["tls"]["useSystemCa"], true);
         assert!(cfg.get("auth").is_none());
-        let cfg = client_config(&Relay::legacy(), &resources(), true);
+        let cfg = client_config(
+            &Relay::legacy(),
+            &resources(),
+            Some(b"validation-only-credential"),
+        );
         assert!(cfg["transport"]["tls"]["trustedCaFile"]
             .as_str()
             .unwrap()
             .ends_with("hong-kong-legacy.crt"));
-        let cfg = client_config(&Relay::hk(), &resources(), true);
+        let cfg = client_config(
+            &Relay::hk(),
+            &resources(),
+            Some(b"validation-only-credential"),
+        );
         assert_eq!(cfg["serverAddr"], "hk.relay.workcody.app");
         assert_eq!(cfg["serverPort"], 7000);
         assert_eq!(

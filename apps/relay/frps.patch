@@ -1,0 +1,52 @@
+--- a/server/service.go
++++ b/server/service.go
+@@ -61,0 +62 @@
++	"github.com/fatedier/frp/workcody/guest"
+@@ -86,0 +88 @@
++	Guests *guest.Store
+@@ -546,0 +549,11 @@
++	switch first := acceptedConn.firstMsg.(type) {
++	case *msg.NewVisitorConn:
++		err = svr.Guests.Admit(session, first.RunID)
++	case *msg.NewWorkConn:
++		err = svr.Guests.Admit(session, first.RunID)
++	}
++	if err != nil {
++		conn.Close()
++		return
++	}
++
+@@ -555,0 +569 @@
++		var personal *auth.ServerAuth
+@@ -557,0 +572,3 @@
++			personal, err = svr.Guests.Login(session, m)
++		}
++		if err == nil {
+@@ -561 +578 @@
+-				controlRW, err = acceptedConn.newControlReadWriter(conn, svr.auth.EncryptionKey())
++				controlRW, err = acceptedConn.newControlReadWriter(conn, personal.EncryptionKey())
+@@ -567 +584 @@
+-				ctl, err = svr.RegisterControl(controlConn, m, internal, acceptedConn.wireProtocol, acceptedConn.udpPacketCodec, session)
++				ctl, err = svr.RegisterControl(personal, controlConn, m, internal, acceptedConn.wireProtocol, acceptedConn.udpPacketCodec, session)
+@@ -834,0 +852 @@
++				defer svr.Guests.Detach(session)
+@@ -891,0 +910 @@
++	personal *auth.ServerAuth,
+@@ -932,4 +951 @@
+-	authVerifier := svr.auth.Verifier
+-	if internal && loginMsg.ClientSpec.AlwaysAuthPass {
+-		authVerifier = auth.AlwaysPassVerifier
+-	}
++	authVerifier := personal.Verifier
+@@ -945 +961,2 @@
+-		EncryptionKey:  svr.auth.EncryptionKey(),
++		EncryptionKey:  personal.EncryptionKey(),
++		ApproveProxy:   func(p *msg.NewProxy) error { return svr.Guests.Register(session, p) },
+--- a/server/control.go
++++ b/server/control.go
+@@ -357,0 +358 @@
++	ApproveProxy func(*msg.NewProxy) error
+@@ -826,0 +828,3 @@
++	if err := ctl.sessionCtx.ApproveProxy(pxyMsg); err != nil {
++		return "", err
++	}

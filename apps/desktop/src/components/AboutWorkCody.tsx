@@ -2,22 +2,22 @@ import { useEffect, useRef, useState } from 'react'
 import {
   ArrowUpCircle,
   CheckCircle2,
+  Download,
   ExternalLink,
   Info,
-  RefreshCw,
-  X,
-  Download,
   Network,
+  RefreshCw,
   Server,
   SlidersHorizontal,
+  X,
 } from 'lucide-react'
 import { version } from '../../package.json'
-import { api, type Snapshot, type Relay } from '../bridge'
-import { strings } from '../strings'
-import { extractErrorMessage } from '../utils'
+import { api, type GuestAction, type Relay, type Snapshot } from '../bridge.ts'
+import type { CustomRelay, Preferences } from '../preferences.ts'
+import { strings } from '../strings.ts'
+import { useUpdates } from '../useUpdates.ts'
+import { extractErrorMessage } from '../utils.ts'
 import { BrandMark } from './BrandMark'
-import type { Preferences } from '../preferences'
-import { useUpdates } from '../useUpdates'
 import { RelaySection } from './RelaySection'
 import './settings.css'
 import reactLicense from '../../node_modules/react/LICENSE?raw'
@@ -36,22 +36,39 @@ const sections = [
   ['About', Info],
 ] as const
 type Section = (typeof sections)[number][0]
+
+type SelectablePrefKey = Exclude<keyof Preferences, 'customRelays'>
+
 interface Props {
   preferences: Preferences
   change: (patch: Partial<Preferences>) => void
+  onUpsertCustomRelay: (entry: CustomRelay) => void
+  onRemoveCustomRelay: (relay: Relay) => void
   snapshot: Snapshot | null
+  elapsedSec: number
+  onGuestAccess: (action: GuestAction) => Promise<void>
   onSaveRelay: (relay: Relay) => Promise<void>
   onChanged: () => Promise<Snapshot>
   storageError: boolean
 }
 
-export function AboutWorkCody({ preferences, change, snapshot, onSaveRelay, onChanged, storageError }: Props) {
+export function AboutWorkCody({
+  preferences,
+  change,
+  onUpsertCustomRelay,
+  onRemoveCustomRelay,
+  snapshot,
+  elapsedSec,
+  onGuestAccess,
+  onSaveRelay,
+  onChanged,
+  storageError,
+}: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [section, setSection] = useState<Section>('About')
   const [openError, setOpenError] = useState('')
-  const { history, check, download, notify, checking, downloading, saved, error, dismiss } = useUpdates(
-    preferences.frequency,
-  )
+  const { history, check, download, notify, checking, downloading, saved, error, dismiss } =
+    useUpdates(preferences.frequency)
   const result = history.cached
   const available = result?.status === 'available'
   const busy = checking || downloading
@@ -88,7 +105,7 @@ export function AboutWorkCody({ preferences, change, snapshot, onSaveRelay, onCh
     }
   }
 
-  function option<K extends keyof Preferences>(
+  function option<K extends SelectablePrefKey>(
     key: K,
     title: string,
     choices: Record<Preferences[K], string>,
@@ -100,7 +117,7 @@ export function AboutWorkCody({ preferences, change, snapshot, onSaveRelay, onCh
           className="input"
           name={key}
           value={preferences[key]}
-          onChange={(e) => change({ [key]: e.currentTarget.value })}
+          onChange={(e) => change({ [key]: e.currentTarget.value as Preferences[K] })}
         >
           {Object.entries<string>(choices).map(([value, label]) => (
             <option key={value} value={value}>
@@ -166,22 +183,28 @@ export function AboutWorkCody({ preferences, change, snapshot, onSaveRelay, onCh
 
           {section === 'General' && (
             <>
-              {option('theme', 'Appearance', { system: 'Follow system', light: 'Light', dark: 'Dark' })}
-              {option('start', 'Open at startup', { connections: 'Connections', new: 'New Connection' })}
+              {option('theme', 'Appearance', {
+                system: 'Follow system',
+                light: 'Light',
+                dark: 'Dark',
+              })}
+              {option('start', 'Open at startup', {
+                connections: 'Connections',
+                new: 'New Connection',
+              })}
               <p className="field-hint">
-                Changes are saved on this device. Opening WorkCody never starts a tunnel automatically.
+                Changes are saved on this device. Opening WorkCody never starts a tunnel or claims
+                guest time automatically.
               </p>
             </>
           )}
+
           {section === 'Connections' && (
             <>
-              {option('direction', 'Default direction', {
-                send: 'Connect to a teammate',
-                receive: 'Receive on this device',
-              })}
-              {option('transport', 'Connection method', {
-                direct: 'Direct T3 URL',
-                stcp: 'Private STCP tunnel',
+              {option('direction', 'Default collaboration mode', {
+                send: 'Send Tasks',
+                receive: 'Receive Tasks',
+                'two-way': 'Two-way Teamwork',
               })}
               {option('refresh', 'Refresh linked devices', {
                 '15': 'Every 15 seconds',
@@ -190,18 +213,30 @@ export function AboutWorkCody({ preferences, change, snapshot, onSaveRelay, onCh
                 manual: 'Manually',
               })}
               <p className="field-hint">
-                Defaults apply to the next connection form. Active tunnels are monitored separately.
+                All WorkCody connections use private STCP tunnels. Defaults apply to the next
+                Create Connection form.
               </p>
             </>
           )}
+
           {section === 'Relay Server' &&
             (snapshot ? (
               <>
                 <p className="dialog-description">
-                  Choose the server for private STCP tunnels. Stop active tunnels before switching
-                  servers.
+                  Choose an official or self-hosted server for private STCP tunnels. Stop active
+                  tunnels before switching servers.
                 </p>
-                <RelaySection variant="settings" onChanged={onChanged} snapshot={snapshot} onSaveRelay={onSaveRelay} />
+                <RelaySection
+                  variant="settings"
+                  snapshot={snapshot}
+                  elapsedSec={elapsedSec}
+                  customRelays={preferences.customRelays}
+                  onUpsertCustomRelay={onUpsertCustomRelay}
+                  onRemoveCustomRelay={onRemoveCustomRelay}
+                  onGuestAccess={onGuestAccess}
+                  onChanged={onChanged}
+                  onSaveRelay={onSaveRelay}
+                />
               </>
             ) : (
               <p>Waiting for local settings…</p>
@@ -224,14 +259,14 @@ export function AboutWorkCody({ preferences, change, snapshot, onSaveRelay, onCh
               {section === 'About' && (
                 <>
                   <p className="dialog-description">
-                    Link T3 Code environments on your own devices or with teammates. Manage projects,
-                    tasks and approvals in T3 Code.
+                    Connect T3 Code environments across teammates over private STCP tunnels. Manage
+                    projects, tasks and approvals in T3 Code.
                   </p>
                   <details className="license">
                     <summary>Open-source licenses</summary>
                     <p>
-                      WorkCody uses React (MIT), Tauri (MIT or Apache 2.0), Lucide (ISC) and frp (Apache
-                      2.0).
+                      WorkCody uses React (MIT), Tauri (MIT or Apache 2.0), Lucide (ISC) and frp
+                      (Apache 2.0).
                     </p>
                     <pre className="selectable">{license}</pre>
                   </details>
@@ -245,8 +280,8 @@ export function AboutWorkCody({ preferences, change, snapshot, onSaveRelay, onCh
                     manual: 'Manually',
                   })}
                   <p className="field-hint">
-                    Checks the public GitHub release while WorkCody is open. You choose when to download
-                    and install.
+                    Checks the public GitHub release while WorkCody is open. You choose when to
+                    download and install.
                   </p>
                 </>
               )}
@@ -295,7 +330,9 @@ export function AboutWorkCody({ preferences, change, snapshot, onSaveRelay, onCh
                         {result.notes || copy.noNotes}
                       </div>
                       {saved ? (
-                        <p className="selectable">SHA-256 verified. Open {saved} to install manually.</p>
+                        <p className="selectable">
+                          SHA-256 verified. Open {saved} to install manually.
+                        </p>
                       ) : result.installer ? (
                         <>
                           <p className="field-hint">

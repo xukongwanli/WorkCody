@@ -101,6 +101,7 @@
 }
 .setting-option select {
   width: 207px;
+  min-width: 0;
   font: inherit;
 }
 .settings-version {
@@ -153,7 +154,8 @@
   cursor: pointer;
 }
 .relay-details-button .readiness-value {
-  white-space: nowrap;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .relay-details-button:hover .readiness-label,
 .relay-details-button:hover svg {
@@ -187,6 +189,7 @@
 }
 .relay-test-action {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   align-items: center;
 }

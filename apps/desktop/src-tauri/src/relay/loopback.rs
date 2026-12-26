@@ -99,7 +99,7 @@ fn recover_with_one_helper_then_stop_on_denied_login() {
         probe(&resources, &relay, Some(token.as_bytes())).unwrap_err(),
         health::CERTIFICATE
     );
-    let mut public = client_config(&relay, &resources, true);
+    let mut public = client_config(&relay, &resources, Some(token.as_bytes()));
     public["transport"]["tls"] =
         json!({"enable":true,"serverName":relay.host,"trustedCaFile":path.join("test.crt")});
     drop(visitor);

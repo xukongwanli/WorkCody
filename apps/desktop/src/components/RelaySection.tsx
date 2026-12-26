@@ -1,85 +1,147 @@
-import { useEffect, useId, useState, type FormEvent } from 'react'
-import { ChevronRight, Copy, Server } from 'lucide-react'
-import { api, type Relay, type Snapshot } from '../bridge'
-import { sameRelay as matches } from './connectionWizard'
-import { strings } from '../strings'
-import { copyPlainText, extractErrorMessage, validateRelayInput } from '../utils'
+import { useId, useState, type FormEvent } from 'react'
+import {
+  ChevronRight,
+  Clock,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Server,
+  ShieldAlert,
+  Trash2,
+} from 'lucide-react'
+import { api, type GuestAction, type Relay, type Snapshot } from '../bridge.ts'
+import type { CustomRelay } from '../preferences.ts'
+import { strings } from '../strings.ts'
+import { extractErrorMessage, sanitizeDisplayLabel, validateRelayInput } from '../utils.ts'
+import {
+  collectMyServers,
+  formatRelayName,
+  isLegacyRelay,
+  isOfficialRelay,
+  resolveGuestState,
+  sameRelay,
+} from './connectionWizard.ts'
 
 export interface RelaySectionProps {
   variant: 'flow' | 'settings'
   snapshot: Snapshot
+  elapsedSec: number
+  customRelays: readonly CustomRelay[]
+  onUpsertCustomRelay: (entry: CustomRelay) => void
+  onRemoveCustomRelay: (relay: Relay) => void
+  onGuestAccess: (action: GuestAction) => Promise<void>
   onChanged?: () => Promise<Snapshot>
   onSaveRelay: (relay: Relay) => Promise<void>
   onSaved?: (message: string) => void
 }
 
-function LinuxRelayHelp({ present }: { present: boolean }) {
-  const [copied, setCopied] = useState<boolean | null>(null)
-  const command = present ? strings.relay.checkCommand : strings.relay.setupCommand
+const openRelaySettings = () => window.dispatchEvent(new Event('workcody-relay'))
+
+export function RelaySummary({
+  snapshot,
+  elapsedSec,
+  customRelays,
+  onGuestAccess,
+}: {
+  snapshot: Snapshot
+  elapsedSec: number
+  customRelays: readonly CustomRelay[]
+  onGuestAccess: (action: GuestAction) => Promise<void>
+}) {
+  const { relay, officialRelay, legacyRelay, authentication, settingsError } = snapshot
+  const [renewing, setRenewing] = useState(false)
+  const official = isOfficialRelay(relay, officialRelay)
+  const legacy = isLegacyRelay(relay, legacyRelay)
+  const guestState = resolveGuestState(snapshot, elapsedSec, relay)
+  const serverName = formatRelayName(relay, officialRelay, legacyRelay, customRelays)
+
+  let warning: string | null = null
+  if (settingsError) {
+    warning = 'Check relay settings'
+  } else if (legacy) {
+    warning = 'Legacy server · Switch to Hong Kong'
+  } else if (official) {
+    if (
+      guestState.kind === 'expired-final' ||
+      guestState.kind === 'expired-renewable' ||
+      guestState.kind === 'revoked' ||
+      guestState.kind === 'banned'
+    ) {
+      warning = guestState.badgeLabel
+    } else if (guestState.guestError) {
+      warning = 'Check guest status'
+    } else if (authentication?.error) {
+      warning = 'Check connection'
+    }
+  } else if (authentication?.error) {
+    warning = 'Check connection'
+  }
+
+  const dotTone =
+    warning || guestState.reminderLevel
+      ? 'warn'
+      : (official && guestState.kind === 'active') || (!official && authentication && !authentication.error)
+        ? 'ok'
+        : 'neutral'
+
+  const handleQuickRenew = async () => {
+    if (renewing || !guestState.canRenew) return
+    setRenewing(true)
+    try {
+      await onGuestAccess('renew')
+    } catch {
+      openRelaySettings()
+    } finally {
+      setRenewing(false)
+    }
+  }
+
   return (
-    <div className="relay-help">
-      <strong>{present ? strings.relay.tokenSaved : strings.relay.tokenMissing}</strong>
-      <p className="field-hint">{present ? strings.relay.checkHint : strings.relay.setupHint}</p>
-      <div className="relay-command">
-        <code className="mono selectable">{command}</code>
-        <button
-          type="button"
-          className="btn-inline-copy"
-          onClick={async () => setCopied(await copyPlainText(command))}
-        >
-          <Copy size={12} aria-hidden="true" />
-          <span>{copied ? strings.relay.copied : strings.relay.copy}</span>
-        </button>
-      </div>
-      {copied === false && <span role="status">{strings.relay.copyFailed}</span>}
-      <p className="field-hint">{strings.relay.tokenBoundary}</p>
+    <div className="sidebar-relay-summary">
+      <button
+        className="readiness-row relay-details-button"
+        type="button"
+        onClick={openRelaySettings}
+        aria-haspopup="dialog"
+        aria-label="Relay server details"
+      >
+        <span className="readiness-row-main">
+          <span className={`status-dot status-dot-${dotTone}`} />
+          <span className="readiness-row-text">
+            <span className="readiness-label">{strings.relay.label}</span>
+            <span className="readiness-value">
+              {serverName}
+              {official && guestState.kind === 'active' ? ` · ${guestState.badgeLabel}` : ''}
+              {official && guestState.kind === 'unclaimed' ? ' · Guest trial' : ''}
+            </span>
+            {warning ? <span className="warn-text">{warning}</span> : null}
+          </span>
+        </span>
+        <ChevronRight size={14} aria-hidden="true" />
+      </button>
+
+      {official && (guestState.kind === 'active' || guestState.kind === 'expired-renewable') && guestState.canRenew ? (
+        <div className="sidebar-relay-actions">
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm sidebar-renew-btn"
+            disabled={renewing}
+            onClick={() => void handleQuickRenew()}
+          >
+            <Clock size={12} aria-hidden="true" />
+            <span>{renewing ? strings.relay.renewingGuest : strings.relay.renewAccess}</span>
+          </button>
+        </div>
+      ) : null}
     </div>
   )
 }
 
-const openRelay = () => window.dispatchEvent(new Event('workcody-relay'))
-
-export function RelaySummary({ snapshot }: { snapshot: Snapshot }) {
-  const { relay, officialRelay, legacyRelay, credential, authentication, settingsError } = snapshot
-  const official = matches(relay, officialRelay)
-  const legacy = matches(relay, legacyRelay)
-  const warning = settingsError
-    ? 'Check relay settings'
-    : legacy
-      ? 'Legacy relay · Review migration'
-      : official && credential === 'missing'
-        ? 'Owner setup required'
-        : authentication?.error
-          ? 'Check connection'
-          : null
-  return (
-    <button
-      className="readiness-row relay-details-button"
-      type="button"
-      onClick={openRelay}
-      aria-haspopup="dialog"
-      aria-label="Relay details"
-    >
-      <span className="readiness-row-main">
-        <span
-          className={`status-dot status-dot-${warning ? 'warn' : authentication ? 'ok' : 'neutral'}`}
-        />
-        <span className="readiness-row-text">
-          <span className="readiness-label">{strings.relay.label}</span>
-          <span className="readiness-value">
-            {official || legacy
-              ? strings.relay.officialName
-              : (relay?.host ?? strings.relay.notConfigured)}
-          </span>
-          {warning && <span className="warn-text">{warning}</span>}
-        </span>
-      </span>
-      <ChevronRight size={14} aria-hidden="true" />
-    </button>
-  )
-}
-
-function RelayChecks({ snapshot, onChanged }: Pick<RelaySectionProps, 'snapshot' | 'onChanged'>) {
+function RelayChecks({
+  snapshot,
+  elapsedSec,
+  onChanged,
+}: Pick<RelaySectionProps, 'snapshot' | 'elapsedSec' | 'onChanged'>) {
   const {
     relay,
     credential,
@@ -92,12 +154,19 @@ function RelayChecks({ snapshot, onChanged }: Pick<RelaySectionProps, 'snapshot'
   const [busy, setBusy] = useState<'test' | 'move' | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
-  const count = profiles.filter((p) => matches(p.relay, legacyRelay)).length
-  const legacy = matches(relay, legacyRelay)
-  const official = matches(relay, officialRelay)
-  const credentialLabel = { unchecked: 'Not checked', missing: 'Missing', saved: 'Saved' }[
+  const count = profiles.filter((p) => sameRelay(p.relay, legacyRelay)).length
+  const legacy = isLegacyRelay(relay, legacyRelay)
+  const official = isOfficialRelay(relay, officialRelay)
+  const guestState = resolveGuestState(snapshot, elapsedSec, relay)
+
+  let authStatusLabel = { unchecked: 'Not checked', missing: 'Missing', saved: 'Saved' }[
     credential
   ]
+  if (official && guestState.guest) {
+    authStatusLabel = guestState.badgeLabel
+  } else if (credential === 'missing' && !official && !legacy) {
+    authStatusLabel = 'None saved'
+  }
 
   async function run(action: 'test' | 'move') {
     if (!relay || busy) return
@@ -108,8 +177,9 @@ function RelayChecks({ snapshot, onChanged }: Pick<RelaySectionProps, 'snapshot'
       if (action === 'test') await api.testRelay(relay)
       else await api.moveHkProfiles()
       await onChanged?.()
-      if (action === 'move')
-        setNotice('Saved connections moved. Reconnect with the original tunnel secrets.')
+      if (action === 'move') {
+        setNotice('Saved connections moved to Hong Kong. Reconnect with your saved invitation or secret.')
+      }
     } catch (err) {
       setError(extractErrorMessage(err, strings.errors.genericActionFailed))
     } finally {
@@ -120,8 +190,12 @@ function RelayChecks({ snapshot, onChanged }: Pick<RelaySectionProps, 'snapshot'
   return (
     <div className="relay-checks">
       <dl>
-        <dt>Credential</dt>
-        <dd>{credential === 'missing' && !official && !legacy ? 'None saved' : credentialLabel}</dd>
+        <dt>Authorization</dt>
+        <dd>{authStatusLabel}</dd>
+        <dt>Address</dt>
+        <dd className="mono selectable">
+          {relay ? `${relay.host}:${relay.port}` : strings.relay.notConfigured}
+        </dd>
         <dt>Authentication</dt>
         <dd aria-live="polite">
           {busy === 'test' ? (
@@ -142,11 +216,13 @@ function RelayChecks({ snapshot, onChanged }: Pick<RelaySectionProps, 'snapshot'
         <dt>Active Tunnels</dt>
         <dd>{tunnels.filter((t) => t.status === 'running').length}</dd>
       </dl>
+
       {result?.error && !busy && (
         <p role="alert" className="field-error">
           {result.error}
         </p>
       )}
+
       <div className="relay-test-action">
         <button
           className="btn btn-secondary btn-sm"
@@ -157,23 +233,24 @@ function RelayChecks({ snapshot, onChanged }: Pick<RelaySectionProps, 'snapshot'
           Test Connection
         </button>
         <span className="field-hint">
-          Checks TLS and login, then disconnects. No tunnel or T3 link is created.
+          Verifies relay TLS and login only, then disconnects. Peer T3 reachability is verified
+          separately after a tunnel starts.
         </span>
       </div>
+
       {legacy && (
         <p className="field-hint">
-          This is the old Hong Kong server. Coordinate with both ends, stop tunnels, then choose
-          Change → Use Hong Kong. Set up new access and test it before moving saved connections.
-          Your visitor ports stay the same.
+          This is the legacy Hong Kong address. Coordinate with your teammate, stop active tunnels,
+          and switch to Official Servers → Hong Kong. Your reserved local ports stay intact.
         </p>
       )}
+
       {official && count > 0 && (
         <>
           <p className="field-hint">
-            {count} saved {count === 1 ? 'connection uses' : 'connections use'} the old Hong Kong
-            server. Move them together after testing access and stopping all tunnels. Both ends need
-            the same server. To move one at a time, edit a saved connection and choose Use selected
-            relay.
+            {count} saved {count === 1 ? 'connection still uses' : 'connections still use'} the
+            legacy Hong Kong server. Move them after testing relay access and stopping active
+            tunnels.
           </p>
           <button
             className="btn btn-secondary btn-sm"
@@ -185,6 +262,7 @@ function RelayChecks({ snapshot, onChanged }: Pick<RelaySectionProps, 'snapshot'
           </button>
         </>
       )}
+
       {error && (
         <p className="field-error" role="alert">
           {error}
@@ -202,216 +280,512 @@ function RelayChecks({ snapshot, onChanged }: Pick<RelaySectionProps, 'snapshot'
 export function RelaySection({
   variant,
   snapshot,
+  elapsedSec,
+  customRelays,
+  onUpsertCustomRelay,
+  onRemoveCustomRelay,
+  onGuestAccess,
   onSaveRelay,
   onSaved,
   onChanged,
 }: RelaySectionProps) {
-  const { relay, officialRelay: official, platform, hkTokenPresent } = snapshot
+  const { relay, officialRelay, legacyRelay, tunnels } = snapshot
+  const nameId = useId()
   const hostId = useId()
   const portId = useId()
 
-  const [editing, setEditing] = useState(false)
-  const [host, setHost] = useState(relay?.host ?? '')
-  const [port, setPort] = useState(String(relay?.port ?? official.port))
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [addingCustom, setAddingCustom] = useState(false)
+  const [editingOriginal, setEditingOriginal] = useState<Relay | null>(null)
+  const [customName, setCustomName] = useState('')
+  const [host, setHost] = useState('')
+  const [port, setPort] = useState('7000')
+  const [savingRelay, setSavingRelay] = useState(false)
+  const [formError, setFormError] = useState<string | null>(null)
 
-  useEffect(() => {
-    if (!editing) {
-      setHost(relay?.host ?? '')
-      setPort(String(relay?.port ?? official.port))
-      setError(null)
+  const [guestBusy, setGuestBusy] = useState<GuestAction | null>(null)
+  const [guestActionError, setGuestActionError] = useState<string | null>(null)
+
+  const myServers = collectMyServers(snapshot, customRelays)
+  const officialSelected = isOfficialRelay(relay, officialRelay)
+  const guestState = resolveGuestState(snapshot, elapsedSec, officialRelay)
+  const hasActiveTunnels = tunnels.length > 0
+
+  const handleSelectServer = async (target: Relay, displayLabel: string) => {
+    if (sameRelay(target, relay) || savingRelay) return
+    setFormError(null)
+    if (hasActiveTunnels) {
+      setFormError('Stop active STCP tunnels before switching relay servers.')
+      return
     }
-  }, [relay, editing, official.port])
-
-  // In the STCP connection flow, show the form automatically ONLY when no relay is configured yet.
-  const showForm = relay === null || editing
-
-  const handleOpenEdit = () => {
-    setHost(relay?.host ?? '')
-    setPort(String(relay?.port ?? official.port))
-    setError(null)
-    setEditing(true)
+    setSavingRelay(true)
+    try {
+      await onSaveRelay(target)
+      onSaved?.(strings.relay.savedNotice(displayLabel))
+    } catch (err) {
+      setFormError(extractErrorMessage(err, strings.errors.saveRelayFailed))
+    } finally {
+      setSavingRelay(false)
+    }
   }
 
-  const handleCancel = () => {
-    setHost(relay?.host ?? '')
-    setPort(String(relay?.port ?? official.port))
-    setError(null)
-    setEditing(false)
+  const handleRunGuestAction = async (action: GuestAction) => {
+    if (guestBusy) return
+    setGuestActionError(null)
+    setGuestBusy(action)
+    try {
+      if (!officialSelected && !hasActiveTunnels) {
+        await onSaveRelay(officialRelay)
+      }
+      await onGuestAccess(action)
+    } catch (err) {
+      setGuestActionError(extractErrorMessage(err, strings.errors.guestAccessFailed))
+    } finally {
+      setGuestBusy(null)
+    }
   }
 
-  const handleSubmit = async (event: FormEvent) => {
+  const openAddCustom = () => {
+    setEditingOriginal(null)
+    setCustomName('')
+    setHost('')
+    setPort('7000')
+    setFormError(null)
+    setAddingCustom(true)
+  }
+
+  const openEditCustom = (entry: CustomRelay) => {
+    setEditingOriginal({ host: entry.host, port: entry.port })
+    setCustomName(entry.name)
+    setHost(entry.host)
+    setPort(String(entry.port))
+    setFormError(null)
+    setAddingCustom(true)
+  }
+
+  const closeCustomForm = () => {
+    setAddingCustom(false)
+    setEditingOriginal(null)
+    setFormError(null)
+  }
+
+  const handleSubmitCustom = async (event: FormEvent) => {
     event.preventDefault()
-    setError(null)
+    setFormError(null)
 
     const result = validateRelayInput(host, port)
     if (!result.ok) {
       if (result.reason === 'emptyHost') {
-        setError(strings.validation.relayHostRequired)
+        setFormError(strings.validation.relayHostRequired)
       } else if (result.reason === 'hostHasSchemeOrPort') {
-        setError(strings.validation.relayHostHasSchemeOrPort)
+        setFormError(strings.validation.relayHostHasSchemeOrPort)
       } else {
-        setError(strings.validation.relayPortInvalid)
+        setFormError(strings.validation.relayPortInvalid)
       }
       return
     }
 
-    setSaving(true)
+    if (
+      isOfficialRelay(result.relay, officialRelay) ||
+      isLegacyRelay(result.relay, legacyRelay)
+    ) {
+      setFormError('Hong Kong is already listed under Official Servers above.')
+      return
+    }
+
+    const cleanName = sanitizeDisplayLabel(customName, 60) || result.relay.host
+    const entry: CustomRelay = {
+      name: cleanName,
+      host: result.relay.host,
+      port: result.relay.port,
+    }
+
+    if (
+      editingOriginal &&
+      (editingOriginal.host !== entry.host || editingOriginal.port !== entry.port)
+    ) {
+      onRemoveCustomRelay(editingOriginal)
+    }
+    onUpsertCustomRelay(entry)
+
+    const shouldSwitch = !hasActiveTunnels && !sameRelay(result.relay, relay)
+    if (!shouldSwitch) {
+      setAddingCustom(false)
+      setEditingOriginal(null)
+      if (hasActiveTunnels && !sameRelay(result.relay, relay)) {
+        onSaved?.(`Saved "${cleanName}" to My Servers. Stop active tunnels before switching to it.`)
+      }
+      return
+    }
+
+    setSavingRelay(true)
     try {
       await onSaveRelay(result.relay)
-      setEditing(false)
-      onSaved?.(strings.relay.savedNotice(result.relay.host, result.relay.port))
+      setAddingCustom(false)
+      setEditingOriginal(null)
+      onSaved?.(strings.relay.savedNotice(cleanName))
     } catch (err) {
-      setError(extractErrorMessage(err, strings.errors.saveRelayFailed))
+      setFormError(extractErrorMessage(err, strings.errors.saveRelayFailed))
     } finally {
-      setSaving(false)
+      setSavingRelay(false)
     }
   }
 
-  const isOfficial = matches(relay, official)
-  const shortcut = (
-    <button
-      className="btn-link"
-      type="button"
-      disabled={saving}
-      onClick={() => {
-        setHost(official.host)
-        setPort(String(official.port))
-        setError(null)
-      }}
-    >
-      {strings.relay.restore}
-    </button>
-  )
-
-  if (!showForm && relay) {
-    return (
-      <>
-        <div className="relay-summary-bar">
-          <div className="relay-summary-text">
-            <Server size={14} aria-hidden="true" className="muted-icon" />
-            <span className="muted">{strings.relay.summaryPrefix}</span>
-            {isOfficial && <strong>{strings.relay.officialName}</strong>}
-            <span className="mono selectable">
-              {strings.relay.configuredValue(relay.host, relay.port)}
-            </span>
-          </div>
-          <button type="button" className="btn-link" onClick={handleOpenEdit}>
-            {strings.relay.editButton}
-          </button>
-        </div>
-        {snapshot.settingsError && (
-          <p className="field-error" role="alert">
-            {snapshot.settingsError}
-          </p>
-        )}
-        {variant === 'settings' ? (
-          <RelayChecks
-            key={relay.host + ':' + relay.port}
-            snapshot={snapshot}
-            onChanged={onChanged}
-          />
-        ) : (
-          <button className="btn-link relay-test-link" type="button" onClick={openRelay}>
-            Relay details &amp; connection test
-          </button>
-        )}
-        {isOfficial &&
-          (platform === 'linux' ? (
-            <LinuxRelayHelp key={String(hkTokenPresent)} present={hkTokenPresent === true} />
-          ) : (
-            <p className="field-hint">{strings.relay.officialHint}</p>
-          ))}
-      </>
-    )
-  }
-
   return (
-    <form
-      className="relay-flow-card"
-      onSubmit={handleSubmit}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape' && relay && !saving) {
-          e.stopPropagation()
-          handleCancel()
-        }
-      }}
-    >
-      <div className="relay-flow-header">
-        <Server size={15} aria-hidden="true" className="muted-icon" />
-        <div>
-          <h4 className="relay-flow-title">{strings.relay.neededHeading}</h4>
-          <p className="relay-flow-desc">{strings.relay.neededDescription}</p>
+    <div className="relay-picker-stack">
+      <div className="relay-group-block">
+        <div className="relay-group-header">
+          <span className="field-label">{strings.relay.officialGroup}</span>
+          {variant === 'flow' ? (
+            <button type="button" className="btn-link" onClick={openRelaySettings}>
+              Server details &amp; test
+            </button>
+          ) : null}
+        </div>
+
+        <div className={`relay-server-card ${officialSelected ? 'relay-server-card-active' : ''}`}>
+          <div className="relay-server-row">
+            <div className="relay-summary-text">
+              <Server size={14} aria-hidden="true" className="muted-icon" />
+              <strong>{strings.relay.officialName}</strong>
+              <span className={`pill ${guestState.pillClass}`}>{guestState.badgeLabel}</span>
+              {officialSelected ? <span className="direction-tag">Selected</span> : null}
+            </div>
+
+            <div className="relay-server-actions">
+              {!officialSelected ? (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={savingRelay || hasActiveTunnels}
+                  title={
+                    hasActiveTunnels
+                      ? 'Stop active tunnels before switching servers.'
+                      : 'Switch to Hong Kong'
+                  }
+                  onClick={() => void handleSelectServer(officialRelay, strings.relay.officialName)}
+                >
+                  Use Hong Kong
+                </button>
+              ) : null}
+
+              {guestState.canClaim ? (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  disabled={Boolean(guestBusy) || (hasActiveTunnels && !officialSelected)}
+                  onClick={() => void handleRunGuestAction('claim')}
+                >
+                  {guestBusy === 'claim'
+                    ? strings.relay.claimingGuest
+                    : strings.relay.continueAsGuest}
+                </button>
+              ) : null}
+
+              {guestState.canRenew ? (
+                <button
+                  type="button"
+                  className={
+                    guestState.kind === 'expired-renewable'
+                      ? 'btn btn-primary btn-sm'
+                      : 'btn btn-secondary btn-sm'
+                  }
+                  disabled={Boolean(guestBusy)}
+                  onClick={() => void handleRunGuestAction('renew')}
+                >
+                  <Clock size={12} aria-hidden="true" />
+                  <span>
+                    {guestBusy === 'renew' ? strings.relay.renewingGuest : strings.relay.renewAccess}
+                  </span>
+                </button>
+              ) : null}
+
+              {guestState.canRefresh ? (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  disabled={Boolean(guestBusy)}
+                  onClick={() => void handleRunGuestAction('refresh')}
+                >
+                  <RefreshCw
+                    size={12}
+                    className={guestBusy === 'refresh' ? 'spin' : ''}
+                    aria-hidden="true"
+                  />
+                  <span>
+                    {guestBusy === 'refresh'
+                      ? strings.relay.refreshingGuest
+                      : strings.relay.refreshGuest}
+                  </span>
+                </button>
+              ) : null}
+            </div>
+          </div>
+
+          {guestState.kind === 'expired-final' ||
+          guestState.kind === 'revoked' ||
+          guestState.kind === 'banned' ? (
+            <div
+              role="status"
+              className="inline-alert inline-alert-warn relay-guest-callout"
+            >
+              <div className="inline-alert-content">
+                <strong className="inline-alert-title">
+                  <ShieldAlert size={13} aria-hidden="true" /> {guestState.headline}
+                </strong>
+                <span className="inline-alert-body">{guestState.detail}</span>
+              </div>
+              {!addingCustom ? (
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={openAddCustom}
+                >
+                  <Plus size={12} aria-hidden="true" />
+                  <span>{strings.relay.addCustomButton}</span>
+                </button>
+              ) : null}
+            </div>
+          ) : (
+            <p className="field-hint relay-guest-note">
+              {guestState.detail}
+              {guestState.expiresAt && guestState.kind === 'active' ? (
+                <>
+                  {' · '}Expires{' '}
+                  <time dateTime={new Date(guestState.expiresAt * 1000).toISOString()}>
+                    {new Date(guestState.expiresAt * 1000).toLocaleString('en-US', {
+                      dateStyle: 'medium',
+                      timeStyle: 'short',
+                    })}
+                  </time>
+                  {' · '}Renewals left: {guestState.renewalsLeft} of 3
+                </>
+              ) : null}
+            </p>
+          )}
+
+          {(guestActionError || snapshot.guestError) && (
+            <p role="alert" className="field-error">
+              {guestActionError || snapshot.guestError}
+            </p>
+          )}
         </div>
       </div>
 
-      {shortcut}
-      {matches(relay, snapshot.legacyRelay) && (
-        <p className="field-hint">
-          Switching keeps your visitor ports. Saved connections stay on the old server until you
-          move them. New access is required.
-        </p>
-      )}
-      <div className="relay-grid">
-        <div className="field">
-          <label htmlFor={hostId} className="field-label">
-            {strings.relay.hostLabel}
-          </label>
-          <input
-            id={hostId}
-            type="text"
-            className="input mono"
-            value={host}
-            onChange={(e) => setHost(e.target.value)}
-            placeholder={strings.relay.hostPlaceholder}
-            autoComplete="off"
-            autoCorrect="off"
-            autoCapitalize="off"
-            spellCheck={false}
-            disabled={saving}
-          />
+      <div className="relay-group-block">
+        <div className="relay-group-header">
+          <span className="field-label">{strings.relay.myServersGroup}</span>
+          {!addingCustom ? (
+            <button type="button" className="btn-link" onClick={openAddCustom}>
+              <Plus size={12} aria-hidden="true" />
+              <span>{strings.relay.addCustomButton}</span>
+            </button>
+          ) : null}
         </div>
-        <div className="field field-port">
-          <label htmlFor={portId} className="field-label">
-            {strings.relay.portLabel}
-          </label>
-          <input
-            id={portId}
-            type="text"
-            inputMode="numeric"
-            className="input mono"
-            value={port}
-            onChange={(e) => setPort(e.target.value)}
-            placeholder={strings.relay.portPlaceholder}
-            autoComplete="off"
-            spellCheck={false}
-            disabled={saving}
-          />
-        </div>
+
+        {myServers.length === 0 && !addingCustom ? (
+          <div className="quiet-empty-row relay-custom-empty">
+            <span>No self-hosted STCP servers added yet.</span>
+            <button type="button" className="btn-link" onClick={openAddCustom}>
+              {strings.relay.addCustomButton}
+            </button>
+          </div>
+        ) : null}
+
+        {myServers.length > 0 ? (
+          <ul className="entity-list" role="list">
+            {myServers.map((entry) => {
+              const entryRelay: Relay = { host: entry.host, port: entry.port }
+              const selected = sameRelay(entryRelay, relay)
+              const persistedInPrefs = customRelays.some(
+                (c) => c.host === entry.host && c.port === entry.port,
+              )
+
+              return (
+                <li
+                  key={`${entry.host}:${entry.port}`}
+                  className={`entity-row entity-row-compact ${
+                    selected ? 'relay-custom-row-active' : ''
+                  }`}
+                >
+                  <div className="entity-main">
+                    <div className="entity-title-line">
+                      <strong className="entity-name">{entry.name}</strong>
+                      {selected ? (
+                        <span className="pill pill-ok">Selected</span>
+                      ) : (
+                        <span className="pill pill-neutral">Available</span>
+                      )}
+                      {variant === 'settings' ? (
+                        <span className="meta-caption mono selectable">
+                          {entry.host}:{entry.port}
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+
+                  <div className="entity-actions">
+                    {!selected ? (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        disabled={savingRelay || hasActiveTunnels}
+                        title={
+                          hasActiveTunnels
+                            ? 'Stop active tunnels before switching servers.'
+                            : `Switch to ${entry.name}`
+                        }
+                        onClick={() => void handleSelectServer(entryRelay, entry.name)}
+                      >
+                        Select
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      aria-label={`Edit ${entry.name}`}
+                      onClick={() => openEditCustom(entry)}
+                    >
+                      <Pencil size={13} aria-hidden="true" />
+                    </button>
+                    {persistedInPrefs && !selected ? (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        aria-label={`Remove ${entry.name}`}
+                        onClick={() => onRemoveCustomRelay(entryRelay)}
+                      >
+                        <Trash2 size={13} aria-hidden="true" />
+                      </button>
+                    ) : null}
+                  </div>
+                </li>
+              )
+            })}
+          </ul>
+        ) : null}
+
+        {addingCustom ? (
+          <form
+            className="relay-flow-card"
+            onSubmit={handleSubmitCustom}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && !savingRelay) {
+                e.stopPropagation()
+                closeCustomForm()
+              }
+            }}
+          >
+            <div className="relay-flow-header">
+              <Server size={15} aria-hidden="true" className="muted-icon" />
+              <div>
+                <h4 className="relay-flow-title">
+                  {editingOriginal ? 'Edit Custom STCP Server' : 'Add Custom STCP Server'}
+                </h4>
+                <p className="relay-flow-desc">
+                  Self-hosted FRPS servers require TLS and follow their owner’s authentication
+                  rules.
+                </p>
+              </div>
+            </div>
+
+            <div className="field">
+              <label htmlFor={nameId} className="field-label">
+                {strings.relay.customNameLabel}
+              </label>
+              <input
+                id={nameId}
+                type="text"
+                className="input"
+                value={customName}
+                maxLength={60}
+                onChange={(e) => setCustomName(e.target.value)}
+                placeholder={strings.relay.customNamePlaceholder}
+                autoComplete="off"
+                disabled={savingRelay}
+              />
+            </div>
+
+            <div className="relay-grid">
+              <div className="field">
+                <label htmlFor={hostId} className="field-label">
+                  {strings.relay.hostLabel}
+                </label>
+                <input
+                  id={hostId}
+                  type="text"
+                  className="input mono"
+                  value={host}
+                  onChange={(e) => setHost(e.target.value)}
+                  placeholder={strings.relay.hostPlaceholder}
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="off"
+                  spellCheck={false}
+                  disabled={savingRelay}
+                />
+              </div>
+              <div className="field field-port">
+                <label htmlFor={portId} className="field-label">
+                  {strings.relay.portLabel}
+                </label>
+                <input
+                  id={portId}
+                  type="text"
+                  inputMode="numeric"
+                  className="input mono"
+                  value={port}
+                  onChange={(e) => setPort(e.target.value)}
+                  placeholder={strings.relay.portPlaceholder}
+                  autoComplete="off"
+                  spellCheck={false}
+                  disabled={savingRelay}
+                />
+              </div>
+            </div>
+
+            {formError ? (
+              <p role="alert" className="field-error">
+                {formError}
+              </p>
+            ) : null}
+
+            <div className="relay-form-actions">
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={closeCustomForm}
+                disabled={savingRelay}
+              >
+                {strings.relay.cancelButton}
+              </button>
+              <button type="submit" className="btn btn-secondary btn-sm" disabled={savingRelay}>
+                {savingRelay ? strings.relay.savingButton : strings.relay.saveButton}
+              </button>
+            </div>
+          </form>
+        ) : null}
       </div>
 
-      {error ? (
+      {!addingCustom && formError ? (
         <p role="alert" className="field-error">
-          {error}
+          {formError}
         </p>
       ) : null}
 
-      <div className="relay-form-actions">
-        {relay ? (
-          <button
-            type="button"
-            className="btn btn-ghost btn-sm"
-            onClick={handleCancel}
-            disabled={saving}
-          >
-            {strings.relay.cancelButton}
-          </button>
-        ) : null}
-        <button type="submit" className="btn btn-secondary btn-sm" disabled={saving}>
-          {saving ? strings.relay.savingButton : strings.relay.saveButton}
-        </button>
-      </div>
-    </form>
+      {snapshot.settingsError ? (
+        <p className="field-error" role="alert">
+          {snapshot.settingsError}
+        </p>
+      ) : null}
+
+      {variant === 'settings' && relay ? (
+        <RelayChecks
+          key={`${relay.host}:${relay.port}`}
+          snapshot={snapshot}
+          elapsedSec={elapsedSec}
+          onChanged={onChanged}
+        />
+      ) : null}
+    </div>
   )
 }

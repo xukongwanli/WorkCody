@@ -100,26 +100,29 @@ fn run(window: &WebviewWindow) -> Result<(), &'static str> {
             ("open relay details", "document.querySelector('.relay-details-button').click(); true"),
             ("relay states", r#"(() => {
                 const dialog = document.querySelector('dialog[open]');
-                return !!dialog && dialog.innerText.includes('hk.relay.workcody.app:7000') &&
-                  dialog.querySelector('.relay-checks dd').innerText === 'Missing' &&
+                return !!dialog &&
+                  dialog.innerText.includes('Official Servers') &&
+                  dialog.innerText.includes('Hong Kong') &&
+                  dialog.innerText.includes('My Servers') &&
+                  dialog.innerText.includes('hk.relay.workcody.app:7000') &&
+                  !dialog.innerText.includes('GitHub') &&
                   /Not checked|Failed/.test(dialog.querySelector('.relay-checks').innerText) &&
                   dialog.querySelector('.relay-checks dd:last-child').innerText === '0';
             })()"#),
             ("test without a credential", "document.querySelector('.relay-test-action button').click(); true"),
             ("failed test does not start a tunnel", r#"(() => {
                 const panel = document.querySelector('.relay-checks');
-                return panel.innerText.includes('Failed') && !!panel.querySelector('time') &&
-                   panel.querySelector('dd:last-child').innerText === '0' && !!panel.querySelector('[role=alert]');
+                return !!panel && panel.innerText.includes('Failed') && !!panel.querySelector('time') &&
+                   panel.querySelector('dd:last-child').innerText === '0' && !!panel.querySelector('[role=alert]') &&
+                   !/\bDirect\b/.test(panel.innerText);
             })()"#),
             ("close relay", "document.querySelector('.close-about').click(); true"),
-            (
-                "settings", "document.querySelector('#settings-button').click(); true"
-            ),
+            ("settings", "document.querySelector('#settings-button').click(); true"),
             ("startup preferences", "Boolean(document.querySelector('dialog[open] select[name=start]'))"),
             ("connection settings", "document.querySelectorAll('dialog nav button')[1].click(); true"),
-            ("default transport", "Boolean(document.querySelector('select[name=transport]'))"),
+            ("stcp-only connection preferences", "Boolean(document.querySelector('dialog[open] select[name=direction]') && document.querySelector('dialog[open] select[name=refresh]') && !document.querySelector('select[name=transport]'))"),
             ("relay settings", "document.querySelectorAll('dialog nav button')[2].click(); true"),
-            ("selected relay", "Boolean(document.querySelector('dialog[open] .relay-summary-bar'))"),
+            ("selected relay card", "Boolean(document.querySelector('dialog[open] .relay-server-card'))"),
             ("update settings", "document.querySelectorAll('dialog nav button')[3].click(); true"),
             ("check frequency", "Boolean(document.querySelector('select[name=frequency]'))"),
             ("close settings", "document.querySelector('.close-about').click(); true"),
@@ -136,45 +139,80 @@ fn run(window: &WebviewWindow) -> Result<(), &'static str> {
                 "close About WorkCody",
                 r#"document.querySelector('dialog[open] .close-about').click(); true"#,
             ),
-            (
-                "link list",
-                r#"document.querySelector('#tab-connections').click(); true"#,
-            ),
-            (
-                "open card", "document.querySelector('.device-card-button').click(); true"
-            ),
-            ("device details", "document.querySelectorAll('.device-details .device-status-box').length === 3 && Boolean(document.querySelector('.device-details time'))"),
+            ("link list", "document.querySelector('#tab-connections').click(); true"),
+            ("open card", "document.querySelector('.device-card-button').click(); true"),
+            ("device details", "document.querySelectorAll('.device-details .device-status-box').length === 3 && Boolean(document.querySelector('.device-details time')) && !document.querySelector('input[name=targetUrl]')"),
             ("back to cards", "document.querySelector('.device-back-btn').click(); true"),
+            ("new link", "document.querySelector('#tab-new').click(); true"),
             (
-                "new link",
-                r#"document.querySelector('#tab-new').click(); true"#,
+                "create and join entries without direct or url fields",
+                r#"Boolean(document.querySelector('#mode-create') && document.querySelector('#mode-join') && !document.querySelector('input[name=targetUrl]') && !document.querySelector('.segmented-btn'))"#,
             ),
             (
-                "outbound form",
-                r#"Boolean(document.querySelector('.access-grid [aria-checked="true"]') && document.querySelector('input[type=password]'))"#,
+                "wizard and three layers",
+                r#"document.querySelectorAll('.wizard-step').length === 3 && document.querySelectorAll('.credential-card').length === 3 && document.querySelectorAll('[aria-label="Collaboration direction"] button').length === 3"#,
             ),
-            ("wizard", "document.querySelectorAll('.wizard-step').length === 3 && document.querySelectorAll('.credential-card').length === 3"),
-            ("show two-way checklist", "document.querySelector('.one-way-callout-bar button').click(); true"),
-            ("separate grants", "document.querySelectorAll('.twoway-leg').length === 2"),
-            ("close two-way checklist", "document.querySelector('.one-way-callout-bar button').click(); true"),
-            ("match direct link", r#"(() => {
-                const field = document.querySelector('input[name=targetUrl]');
-                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,'https://EXAMPLE.ORG:443/');
+            (
+                "two-way mode checks local t3 readiness",
+                r#"document.querySelectorAll('[aria-label="Collaboration direction"] button')[2].click(); true"#,
+            ),
+            (
+                "local t3 banner shown for two-way",
+                r#"Boolean(document.querySelector('.service-status-banner'))"#,
+            ),
+            ("switch to join connection", "document.querySelector('#mode-join').click(); true"),
+            ("enter raw url in invitation field", r#"(() => {
+                const field = document.querySelector('input[name=invitation]');
+                if (!field) return false;
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,'https://example.org');
                 field.dispatchEvent(new Event('input',{bubbles:true}));
                 return true;
             })()"#),
-            ("skip pairing", "!!document.querySelector('.skip-pairing-card') && !document.querySelector('.access-grid')"),
-            (
-                "outbound relay",
-                r#"document.querySelectorAll('.segmented-btn')[1].click(); true"#,
-            ),
-            (
-                "relay selection",
-                r#"Boolean(document.querySelector('.relay-summary-bar'))"#,
-            ),
-            (
-                "profile form", "document.querySelector('.save-profile').click(); true"
-            ),
+            ("reject raw url in invitation field", "Boolean(document.querySelector('[role=alert]'))"),
+            ("enter creator send invitation", r#"(() => {
+                const payload = JSON.stringify({
+                  v: 1,
+                  relay: { host: 'hk.relay.workcody.app', port: 7000 },
+                  group: '0123456789abcdef0123456789abcdef',
+                  tunnels: [{ slot: 'a', direction: 'send', secret: 'A'.repeat(43) }]
+                });
+                const token = 'wc1.' + btoa(payload).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+                const field = document.querySelector('input[name=invitation]');
+                if (!field) return false;
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field, token);
+                field.dispatchEvent(new Event('input',{bubbles:true}));
+                return true;
+            })()"#),
+            ("parse invitation and reverse creator direction", r#"(() => {
+                const review = document.querySelector('.join-review-grid');
+                return !!review && review.innerText.includes('Hong Kong') && review.innerText.includes('Receive Tasks');
+            })()"#),
+            ("enter unknown custom relay invitation", r#"(() => {
+                const payload = JSON.stringify({
+                  v: 1,
+                  relay: { host: 'custom.example.org', port: 7443 },
+                  group: '0123456789abcdef0123456789abcdef',
+                  tunnels: [
+                    { slot: 'a', direction: 'send', secret: 'A'.repeat(43) },
+                    { slot: 'b', direction: 'receive', secret: 'B' + 'A'.repeat(42) }
+                  ]
+                });
+                const token = 'wc1.' + btoa(payload).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+                const field = document.querySelector('input[name=invitation]');
+                if (!field) return false;
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field, token);
+                field.dispatchEvent(new Event('input',{bubbles:true}));
+                return true;
+            })()"#),
+            ("gate unknown custom relay in join review", r#"(() => {
+                const checkbox = document.querySelector('input[name=trustUnknownRelay]');
+                const submit = document.querySelector('[aria-label="Join Connection"] button[type=submit]');
+                return !!checkbox && !checkbox.checked && !!submit && submit.disabled;
+            })()"#),
+            ("return to create mode", "document.querySelector('#mode-create').click(); true"),
+            ("legacy shortcut on connections only", "!document.querySelector('.save-profile') && !!document.querySelector('#mode-create')"),
+            ("show shortcuts", "document.querySelector('#tab-connections').click(); true"),
+            ("profile form", "document.querySelector('.save-profile').click(); true"),
             ("no credentials in saved connection", "Boolean(document.querySelector('.profile-editor[open] input[required]')) && !document.querySelector('.profile-editor input[type=password]')"),
             ("fill profile", r#"(() => {
                 const field = document.querySelector('.profile-editor input[required]');
@@ -183,11 +221,12 @@ fn run(window: &WebviewWindow) -> Result<(), &'static str> {
                 return true;
             })()"#),
             ("save profile", "document.querySelector('.profile-editor button[type=submit]').click(); true"),
+            ("open reconnect list", "document.querySelector('#tab-new').click(); true"),
             ("reconnect recommended", "!!document.querySelector('.reconnect-priority-panel')"),
             ("list profiles", "document.querySelector('#tab-connections').click(); true"),
             ("reconnect prompt", "document.querySelector('.profile-actions .btn-secondary').click(); true"),
-            ("fresh secret required", "document.querySelector('.profile-editor input[type=password]').value === ''"),
-            ("cancel reconnect", "document.querySelector('.profile-editor .btn-secondary').click(); true"),
+            ("fresh secret required", "document.querySelector('.profile-editor input[type=password]')?.value === '' && !document.querySelector('input[name=targetUrl]')"),
+            ("cancel reconnect", "document.querySelector('.profile-editor .dialog-actions .btn-secondary').click(); true"),
             ("edit connection", "document.querySelector('.profile-actions button[aria-label^=Edit]').click(); true"),
             ("rename profile", r#"(() => {
                 const field = document.querySelector('.profile-editor input');
@@ -196,28 +235,27 @@ fn run(window: &WebviewWindow) -> Result<(), &'static str> {
                 return true;
             })()"#),
             ("save changes", "document.querySelector('.profile-editor button[type=submit]').click(); true"),
-            ("renamed connection", "document.querySelector('.profile-row').innerText.includes('New display name')"),
+            ("renamed connection", "Boolean(document.querySelector('.profile-row')?.innerText.includes('New display name'))"),
             ("forget connection", "document.querySelector('.profile-actions button[aria-label^=Forget]').click(); true"),
             ("confirm forget", "document.querySelector('.profile-editor button[type=submit]').click(); true"),
-            ("link preserved", "!document.querySelector('.profile-row') && !!document.querySelector('.device-card-button')"),
+            ("link preserved", "!document.querySelector('.profile-row') && document.querySelectorAll('.device-card-button').length === 1"),
             ("return to new link", "document.querySelector('#tab-new').click(); true"),
-            (
-                "receive option",
-                r#"document.querySelectorAll('.direction-grid button')[1].click(); true"#,
-            ),
-            (
-                "inbound relay",
-                r#"document.querySelectorAll('.segmented-btn')[1].click(); true"#,
-            ),
-            (
-                "receive form",
-                r#"Boolean(document.querySelector('.relay-summary-bar') && document.querySelector('input[type=password]'))"#,
-            ),
         ] {
             thread::sleep(Duration::from_millis(140));
-            if matches!(step, "failed test does not start a tunnel" | "skip pairing" | "reconnect recommended") {
-                for _ in 0..15 {
-                    if check(window, script) { break; }
+            if matches!(
+                step,
+                "failed test does not start a tunnel"
+                    | "reject raw url in invitation field"
+                    | "parse invitation and reverse creator direction"
+                    | "gate unknown custom relay in join review"
+                    | "reconnect recommended"
+                    | "renamed connection"
+                    | "link preserved"
+            ) {
+                for _ in 0..20 {
+                    if check(window, script) {
+                        break;
+                    }
                     thread::sleep(Duration::from_millis(100));
                 }
             }
@@ -241,7 +279,12 @@ fn run(window: &WebviewWindow) -> Result<(), &'static str> {
                 window,
                 r#"[...document.querySelectorAll('.toolbar,.sidebar,.workspace-scroll,dialog[open],dialog[open] .release-notes,.settings-main,.device-details,.device-card-button')].every(el=>el.scrollWidth<=el.clientWidth+1)"#,
             ) {
-                eprintln!("Horizontal overflow at {width}");
+                let (tx, rx) = mpsc::channel();
+                let _ = window.eval_with_callback(
+                    r#"[...document.querySelectorAll('.toolbar,.sidebar,.workspace-scroll,dialog[open],dialog[open] .release-notes,.settings-main,.device-details,.device-card-button')].filter(el=>el.scrollWidth>el.clientWidth+1).map(el=>[el.className,el.clientWidth,el.scrollWidth])"#,
+                    move |value| { let _ = tx.send(value); }
+                );
+                eprintln!("Horizontal overflow at {width} in {:?}",rx.recv_timeout(Duration::from_secs(2)));
                 return Err(step);
             }
         }

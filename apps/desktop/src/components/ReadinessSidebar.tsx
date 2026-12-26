@@ -1,13 +1,22 @@
 import { Laptop, Settings } from 'lucide-react'
-import type { Snapshot } from '../bridge'
-import { strings } from '../strings'
+import type { GuestAction, Snapshot } from '../bridge.ts'
+import type { CustomRelay } from '../preferences.ts'
+import { strings } from '../strings.ts'
 import { RelaySummary } from './RelaySection'
 
 export interface ReadinessSidebarProps {
   snapshot: Snapshot
+  elapsedSec: number
+  customRelays: readonly CustomRelay[]
+  onGuestAccess: (action: GuestAction) => Promise<void>
 }
 
-export function ReadinessSidebar({ snapshot }: ReadinessSidebarProps) {
+export function ReadinessSidebar({
+  snapshot,
+  elapsedSec,
+  customRelays,
+  onGuestAccess,
+}: ReadinessSidebarProps) {
   const coreReady =
     snapshot.serviceReady && Boolean(snapshot.t3Version) && Boolean(snapshot.codexVersion)
 
@@ -58,7 +67,11 @@ export function ReadinessSidebar({ snapshot }: ReadinessSidebarProps) {
               </div>
             </div>
             {!snapshot.serviceReady ? (
-              <p className="readiness-hint">{snapshot.platform === 'linux' ? strings.readiness.linuxServiceHint : strings.readiness.t3ServiceHintNotReady}</p>
+              <p className="readiness-hint">
+                {snapshot.platform === 'linux'
+                  ? strings.readiness.linuxServiceHint
+                  : strings.readiness.t3ServiceHintNotReady}
+              </p>
             ) : null}
           </div>
 
@@ -138,7 +151,12 @@ export function ReadinessSidebar({ snapshot }: ReadinessSidebarProps) {
           </div>
 
           <div className="readiness-item">
-            <RelaySummary snapshot={snapshot} />
+            <RelaySummary
+              snapshot={snapshot}
+              elapsedSec={elapsedSec}
+              customRelays={customRelays}
+              onGuestAccess={onGuestAccess}
+            />
           </div>
         </div>
       </div>
@@ -148,8 +166,12 @@ export function ReadinessSidebar({ snapshot }: ReadinessSidebarProps) {
           <h3 className="sidebar-footer-title">{strings.readiness.boundaryTitle}</h3>
           <p className="sidebar-footer-body">{strings.readiness.boundaryBody}</p>
         </div>
-        <button type="button" id="settings-button" className="btn btn-ghost"
-          onClick={() => window.dispatchEvent(new Event('workcody-settings'))}>
+        <button
+          type="button"
+          id="settings-button"
+          className="btn btn-ghost"
+          onClick={() => window.dispatchEvent(new Event('workcody-settings'))}
+        >
           <Settings size={15} /> Settings
         </button>
       </div>

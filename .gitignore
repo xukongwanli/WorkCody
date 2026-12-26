@@ -18,3 +18,11 @@ hk.relay.workcody.app-*.token
 
 #development docs
 dev_docs/
+
+# Guest credentials and private relay state
+hk.guest-v1.token
+guest.pending
+instance.key
+server.key
+guests.json
+admin.sock

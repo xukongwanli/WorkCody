@@ -26,8 +26,6 @@ pub struct Link {
     pub tunnel_name: Option<String>,
     #[serde(skip)]
     pub visitor_port: Option<u16>,
-    #[serde(skip)]
-    origin: Option<String>,
     last_connected: Option<String>,
     t3_version: Option<String>,
     pub id: String,
@@ -38,8 +36,10 @@ pub struct Link {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct LinkInput {
-    url: String,
+    id: String,
+    environment_id: String,
     code: String,
     access: Access,
 }
@@ -111,7 +111,6 @@ pub(crate) fn parse_links(data: &[u8]) -> Option<Vec<Link>> {
             Some(Link {
                 method,
                 visitor_port,
-                origin: origin.map(|url| url.origin().ascii_serialization()),
                 tunnel_name: None,
                 last_connected: item["lastReachedAt"].as_str().map(str::to_owned),
                 t3_version: item["t3Version"]
@@ -132,25 +131,84 @@ pub(crate) fn parse_links(data: &[u8]) -> Option<Vec<Link>> {
         .collect()
 }
 
-// Keep normalized addresses in the native process. The wizard can ask for
-// the ID of a unique match without receiving T3 URLs or refreshing the CLI.
-#[derive(Default)]
-pub struct LinkIndex(Vec<(String, String)>);
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Target {
+    environment_id: String,
+    label: String,
+    #[serde(skip_deserializing)]
+    access: Option<String>,
+}
 
-impl LinkIndex {
-    pub fn refresh(&mut self, links: &[Link]) {
-        self.0 = links
-            .iter()
-            .filter_map(|link| Some((link.origin.clone()?, link.id.clone())))
-            .collect();
-    }
+fn descriptor(port: u16) -> Result<Target, String> {
+    let url = format!("http://127.0.0.1:{port}/.well-known/t3/environment");
+    let bytes = run(
+        Path::new("/usr/bin/curl"),
+        &[
+            "-q",
+            "--noproxy",
+            "*",
+            "-fsS",
+            "--max-time",
+            "4",
+            "--max-filesize",
+            "65536",
+            &url,
+        ],
+        &[],
+        5,
+    )
+    .map_err(|_| {
+        "T3 is unreachable. Check the invitation, secret and whether the other device is online."
+    })?;
+    serde_json::from_slice::<Target>(&bytes)
+        .ok()
+        .filter(|t| {
+            !t.environment_id.is_empty()
+                && t.environment_id.len() <= 160
+                && !t.environment_id.chars().any(char::is_control)
+                && !t.label.trim().is_empty()
+                && t.label.len() <= 512
+                && !t.label.chars().any(char::is_control)
+        })
+        .ok_or_else(|| "The tunnel did not return a valid T3 environment.".into())
+}
 
-    pub fn lookup(&self, raw: &str) -> Option<String> {
-        let candidate = endpoint(raw).ok()?;
-        let mut hits = self.0.iter().filter(|(origin, _)| origin == &candidate);
-        let (_, id) = hits.next()?;
-        hits.next().is_none().then(|| id.clone())
+// A reserved port, a matching label or an alternate URL alone cannot identify
+// a T3 Link. Reject conflicting identities before sending any pairing code.
+fn match_link(target: &mut Target, port: u16, links: &[Link]) -> Result<(), String> {
+    let mut candidates = links
+        .iter()
+        .filter(|l| l.visitor_port == Some(port) || l.id == target.environment_id);
+    let Some(link) = candidates.next() else {
+        return Ok(());
+    };
+    if candidates.next().is_some()
+        || link.visitor_port != Some(port)
+        || link.id != target.environment_id
+    {
+        return Err("A different or ambiguous T3 Link uses this environment or port. Review links in T3 Code.".into());
     }
+    if link.reachable != Some(true)
+        || link.expired
+        || link.access.as_deref().is_none_or(str::is_empty)
+    {
+        return Err(
+            "The existing T3 Link could not be verified. Review its access in T3 Code, then retry."
+                .into(),
+        );
+    }
+    target.access = link.access.clone();
+    Ok(())
+}
+
+pub fn verify(port: u16) -> Result<Target, String> {
+    let mut target = descriptor(port)?;
+    if service().is_none() {
+        return Err("Start T3 Code on this device first.".into());
+    }
+    match_link(&mut target, port, &list(&cli()?)?)?;
+    Ok(target)
 }
 
 fn list(path: &Path) -> Result<Vec<Link>, String> {
@@ -216,11 +274,13 @@ fn endpoint(raw: &str) -> Result<String, String> {
     Ok(url.origin().ascii_serialization())
 }
 
-fn batch(input: LinkInput) -> Result<(String, &'static str), String> {
-    let url = endpoint(&input.url)?;
+fn batch(input: &LinkInput, port: u16) -> Result<(String, &'static str), String> {
+    let url = format!("http://127.0.0.1:{port}");
     let code = input.code.trim();
     if code.is_empty()
         || code.len() > 2048
+        || code.starts_with("wc1.")
+        || crate::relay::guest::selector(code.as_bytes()).is_some()
         || !code.bytes().all(|b| b.is_ascii_graphic())
         || code.contains(['#', '/', '?'])
     {
@@ -233,18 +293,35 @@ fn batch(input: LinkInput) -> Result<(String, &'static str), String> {
     Ok((format!("{url} {code}\n"), mode))
 }
 
-pub fn link(input: LinkInput) -> Result<(), String> {
-    let (line, mode) = batch(input)?;
+pub fn link(input: LinkInput, visitor: impl Fn(&str) -> Result<u16, String>) -> Result<(), String> {
+    let port = visitor(&input.id)?;
+    let (line, mode) = batch(&input, port)?;
+    let target = verify(port)?;
+    if target.access.is_some() {
+        return Err("Use the existing T3 Link. Review permissions in T3 Code.".into());
+    }
+    if target.environment_id != input.environment_id
+        || descriptor(port)?.environment_id != input.environment_id
+        || visitor(&input.id)? != port
+    {
+        return Err("The target changed. Verify it again and request a new code.".into());
+    }
     let output = run(
         &cli()?,
         &["environment", "link", "--from", "-", "--access", mode],
         line.as_bytes(),
         30,
     )
-    .map_err(|_| "Link failed. Check the address, service and one-time code in T3 Code.")?;
+    .map_err(|_| {
+        "Pairing failed. Confirm access and request a fresh code if it expired or was already used."
+    })?;
     // Batch mode skips existing links. Never report a skipped pairing as a grant.
     if String::from_utf8_lossy(&output).contains("already linked") {
         return Err("Already linked. Review the existing access in T3 Code.".into());
+    }
+    let linked = verify(visitor(&input.id)?)?;
+    if linked.environment_id != input.environment_id || linked.access.as_deref() != Some(mode) {
+        return Err("T3 did not confirm the expected environment and permission. Review access in T3 Code before retrying.".into());
     }
     Ok(())
 }
@@ -312,23 +389,19 @@ mod tests {
         assert!(!serde_json::to_string(&links).unwrap().contains("12345"));
     }
     #[test]
-    fn only_unique_normalized_origins_identify_a_link() {
-        let mut index = LinkIndex::default();
-        let links = parse_links(br#"[{"environmentId":"one","label":"Desk","urls":["https://example.org/"]},{"environmentId":"two","label":"Other","urls":["https://example.org"]}]"#).unwrap();
-        index.refresh(&links[..1]);
-        assert_eq!(
-            index.lookup("https://EXAMPLE.ORG:443").as_deref(),
-            Some("one")
-        );
-        assert!(index.lookup("https://example.org:8443").is_none());
-        assert!(index.lookup("https://example.org/?token=ignored").is_none());
-        assert!(!serde_json::to_string(&links)
-            .unwrap()
-            .contains("example.org"));
-        index.refresh(&links);
-        assert!(index.lookup("https://example.org").is_none());
-        index.refresh(&[]);
-        assert!(index.lookup("https://example.org").is_none());
+    fn require_one_live_link_on_the_exact_visitor() {
+        let mut target: Target = serde_json::from_str(
+            r#"{"environmentId":"desk","label":"Desk","access":"full-access"}"#,
+        )
+        .unwrap();
+        assert!(target.access.is_none());
+        let links=parse_links(br#"[{"environmentId":"desk","label":"Desk","status":"reachable","access":"read-only","urls":["http://127.0.0.1:4001"]},{"environmentId":"other","label":"Desk","status":"reachable","urls":["http://127.0.0.1:4001"]}]"#).unwrap();
+        assert!(match_link(&mut target, 4001, &links).is_err());
+        assert!(match_link(&mut target, 4002, &links[..1]).is_err());
+        assert!(match_link(&mut target, 4001, &links[1..]).is_err());
+        match_link(&mut target, 4001, &links[..1]).unwrap();
+        assert_eq!(target.access.as_deref(), Some("read-only"));
+        assert!(serde_json::from_str::<LinkInput>(r#"{"url":"https://example.org","id":"1","environmentId":"desk","code":"test","access":"read-only"}"#).is_err());
     }
 
     #[test]
@@ -365,18 +438,24 @@ mod tests {
     #[test]
     fn prevent_extra_batch_rows() {
         let row = |code: &str| {
-            batch(LinkInput {
-                url: "http://localhost:4422/".into(),
-                code: code.into(),
-                access: Access::ApprovalRequired,
-            })
+            batch(
+                &LinkInput {
+                    id: "test".into(),
+                    environment_id: "desk".into(),
+                    code: code.into(),
+                    access: Access::ApprovalRequired,
+                },
+                4422,
+            )
         };
         assert!(row("code\nhttps://elsewhere other").is_err());
         assert!(row("https://host/#token=secret").is_err());
+        assert!(row("wc1.private-invitation").is_err());
+        assert!(row(&format!("{}.{}", "1".repeat(64), "f".repeat(64))).is_err());
         assert_eq!(
             row("one-code").unwrap(),
             (
-                "http://localhost:4422 one-code\n".into(),
+                "http://127.0.0.1:4422 one-code\n".into(),
                 "approval-required"
             )
         );

@@ -1,4 +1,4 @@
-import type { Relay } from './bridge'
+import type { Relay } from './bridge.ts'
 
 export function extractErrorMessage(
   error: unknown,
@@ -21,7 +21,7 @@ export function extractErrorMessage(
     return fallback
   }
 
-  let sanitized = raw
+  let sanitized = raw.replace(/\bwc1\.[A-Za-z0-9_-]+/g, '[redacted-invitation]')
   for (const secret of secretsToRedact) {
     const trimmed = secret.trim()
     if (trimmed.length >= 3 && sanitized.includes(trimmed)) {
@@ -29,54 +29,6 @@ export function extractErrorMessage(
     }
   }
   return sanitized
-}
-
-function isLoopbackHost(hostname: string): boolean {
-  const lower = hostname.toLowerCase()
-  if (lower === 'localhost' || lower === '::1' || lower === '[::1]') {
-    return true
-  }
-  return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(lower)
-}
-
-export type UrlValidationResult =
-  | { ok: true; normalized: string }
-  | {
-      ok: false
-      reason: 'empty' | 'invalidSyntax' | 'unsupportedProtocol' | 'hasPathOrToken'
-    }
-
-export function validateT3Url(rawUrl: string): UrlValidationResult {
-  const trimmed = rawUrl.trim()
-  if (!trimmed) {
-    return { ok: false, reason: 'empty' }
-  }
-  if (/[\s\\@]/.test(trimmed)) {
-    return { ok: false, reason: 'invalidSyntax' }
-  }
-
-  let parsed: URL
-  try {
-    parsed = new URL(trimmed)
-  } catch {
-    return { ok: false, reason: 'invalidSyntax' }
-  }
-
-  if (parsed.username || parsed.password || parsed.port === '0') {
-    return { ok: false, reason: 'invalidSyntax' }
-  }
-
-  const isHttps = parsed.protocol === 'https:'
-  const isLocalHttp = parsed.protocol === 'http:' && isLoopbackHost(parsed.hostname)
-  if (!isHttps && !isLocalHttp) {
-    return { ok: false, reason: 'unsupportedProtocol' }
-  }
-
-  if (parsed.pathname !== '/' || parsed.search || parsed.hash) {
-    return { ok: false, reason: 'hasPathOrToken' }
-  }
-
-  return { ok: true, normalized: parsed.origin }
 }
 
 export type RelayValidationResult =
@@ -89,18 +41,21 @@ export function validateRelayInput(rawHost: string, rawPort: string): RelayValid
     return { ok: false, reason: 'emptyHost' }
   }
 
-  if (
-    host.includes('://') ||
-    host.includes('/') ||
-    /\s/.test(host) ||
-    (host.includes(':') && !host.startsWith('['))
+  // Only DNS labels or literal IP addresses may enter settings or an invitation.
+  const cleanHost = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host
+  if (cleanHost.includes(':')) {
+    try {
+      if (!/^[0-9a-f:.]+$/i.test(cleanHost)) throw new Error()
+      new URL(`https://[${cleanHost}]/`)
+    } catch {
+      return { ok: false, reason: 'hostHasSchemeOrPort' }
+    }
+  } else if (
+    cleanHost !== host ||
+    host.length > 253 ||
+    !host.split('.').every((label) => /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i.test(label))
   ) {
     return { ok: false, reason: 'hostHasSchemeOrPort' }
-  }
-
-  const cleanHost = host.startsWith('[') && host.endsWith(']') ? host.slice(1, -1) : host
-  if (!cleanHost) {
-    return { ok: false, reason: 'emptyHost' }
   }
 
   const portResult = validatePortInput(rawPort)
@@ -108,10 +63,8 @@ export function validateRelayInput(rawHost: string, rawPort: string): RelayValid
     return { ok: false, reason: 'invalidPort' }
   }
 
-  return {
-    ok: true,
-    relay: { host: cleanHost, port: portResult.port },
-  }
+  const normalized = cleanHost.toLowerCase() === 'hk.relay.workcody.app' ? cleanHost.toLowerCase() : cleanHost
+  return { ok: true, relay: { host: normalized, port: portResult.port } }
 }
 
 export function validatePortInput(rawPort: string): { ok: true; port: number } | { ok: false } {
@@ -141,7 +94,7 @@ export function validateTunnelName(rawName: string): TunnelNameValidationResult 
   return { ok: true, name }
 }
 
-function isPrintableAsciiGraphic(value: string): boolean {
+export function isPrintableAsciiGraphic(value: string): boolean {
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i)
     if (code < 0x21 || code > 0x7e) {
@@ -182,6 +135,8 @@ export function validatePairingCode(rawCode: string): PairingCodeValidationResul
   }
   if (
     trimmed.length > 2048 ||
+    trimmed.startsWith('wc1.') ||
+    /^[a-f0-9]{64}\.[a-f0-9]{64}$/.test(trimmed) ||
     !isPrintableAsciiGraphic(trimmed) ||
     /[#/?]/.test(trimmed)
   ) {
@@ -190,33 +145,19 @@ export function validatePairingCode(rawCode: string): PairingCodeValidationResul
   return { ok: true, code: trimmed }
 }
 
-export function buildVisitorUrl(localPort: number): string {
-  return `http://127.0.0.1:${localPort}`
-}
-
-const SECRET_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789'
-
-export function generateEphemeralSecret(length = 24): string {
-  const alphabetLen = SECRET_ALPHABET.length
-  const maxValidByte = Math.floor(256 / alphabetLen) * alphabetLen
-  const chars: string[] = []
-  const buffer = new Uint8Array(length * 2)
-
-  while (chars.length < length) {
-    window.crypto.getRandomValues(buffer)
-    for (let i = 0; i < buffer.length && chars.length < length; i += 1) {
-      const byte = buffer[i]
-      if (byte < maxValidByte) {
-        chars.push(SECRET_ALPHABET[byte % alphabetLen])
-      }
+export function sanitizeDisplayLabel(rawLabel: string, maxLen = 80): string {
+  let out = ''
+  for (let i = 0; i < rawLabel.length; i += 1) {
+    const code = rawLabel.charCodeAt(i)
+    if (code >= 0x20 && code !== 0x7f) {
+      out += rawLabel[i]
     }
   }
-  buffer.fill(0)
-  return chars.join('')
+  return out.trim().slice(0, maxLen)
 }
 
 export async function copyPlainText(value: string): Promise<boolean> {
-  if (!value || !navigator.clipboard?.writeText) {
+  if (!value || typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
     return false
   }
   try {
@@ -224,5 +165,16 @@ export async function copyPlainText(value: string): Promise<boolean> {
     return true
   } catch {
     return false
+  }
+}
+
+export async function readClipboardText(): Promise<string | null> {
+  if (typeof navigator === 'undefined' || !navigator.clipboard?.readText) {
+    return null
+  }
+  try {
+    return await navigator.clipboard.readText()
+  } catch {
+    return null
   }
 }

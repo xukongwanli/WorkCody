@@ -1,20 +1,24 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  buildPeerGroups,
   buildWizardSteps,
   classifyStepFailure,
+  collectMyServers,
   describeTunnelStatus,
-  extractLoopbackPort,
-  formatCredentialMissingNotice,
+  didVerifiedTargetChange,
+  evaluateReconnectBlocking,
   formatRelayDisplay,
+  formatRelayName,
   getCredentialGuide,
-  getRecommendedProfiles,
-  matchProfileState,
-  resolveRelayCredentialState,
-  resolveSendLinkSkipState,
+  getRecommendedReconnectGroups,
+  inspectJoinInvitation,
+  resolveGuestState,
 } from '../src/components/connectionWizard.ts'
+import { createInvitation, parseInvitation } from '../src/invitation.ts'
 
 const officialRelay = { host: 'hk.relay.workcody.app', port: 7000 }
+const legacyRelay = { host: '150.109.74.164', port: 7000 }
 const customRelay = { host: 'relay.team.example', port: 7443 }
 
 function makeSnapshot(overrides = {}) {
@@ -30,458 +34,460 @@ function makeSnapshot(overrides = {}) {
     linksError: null,
     relay: officialRelay,
     officialRelay,
+    legacyRelay,
+    settingsError: null,
+    credential: 'saved',
+    authentication: null,
     frpcAvailable: true,
     tunnels: [],
     profiles: [],
+    guest: {
+      status: 'active',
+      expiresAt: 1800000000,
+      remainingSeconds: 21600,
+      renewalsLeft: 3,
+    },
+    guestError: null,
     ...overrides,
   }
 }
 
-test('wizard steps enforce direction first, then method, across send and receive flows', () => {
-  const baseResolution = { kind: 'pair-needed', tunnelName: null, activeValidLinks: [] }
+test('peer grouping merges ONLY identical relay + 32-hex group ID and never merges by display label', () => {
+  const group1 = '11111111111111111111111111111111'
+  const group2 = '22222222222222222222222222222222'
 
-  const sendDirect = buildWizardSteps({
-    direction: 'send',
-    transport: 'direct',
-    twoWayMode: false,
-    serviceReady: true,
-    sendTunnels: [],
-    receiveTunnels: [],
-    targetUrl: '',
-    sendTunnelError: null,
-    receiveTunnelError: null,
-    linkError: null,
-    sendLinkResolution: baseResolution,
-    manualPairOverride: false,
-  })
-  assert.deepEqual(
-    sendDirect.map((s) => [s.id, s.status]),
-    [
-      ['direction', 'done'],
-      ['method', 'done'],
-      ['pair', 'active'],
-    ],
-  )
-  assert.match(sendDirect[2].detail, /Supervised/)
-
-  const sendStcp = buildWizardSteps({
-    direction: 'send',
-    transport: 'stcp',
-    twoWayMode: true,
-    serviceReady: true,
-    sendTunnels: [],
-    receiveTunnels: [],
-    targetUrl: '',
-    sendTunnelError: null,
-    receiveTunnelError: null,
-    linkError: null,
-    sendLinkResolution: baseResolution,
-    manualPairOverride: false,
-  })
-  assert.deepEqual(
-    sendStcp.map((s) => [s.id, s.status]),
-    [
-      ['direction', 'done'],
-      ['method', 'done'],
-      ['visitor-tunnel', 'active'],
-      ['pair', 'pending'],
-    ],
-  )
-  assert.match(sendStcp[0].detail, /A → B/)
-
-  const receiveDirect = buildWizardSteps({
-    direction: 'receive',
-    transport: 'direct',
-    twoWayMode: true,
-    serviceReady: false,
-    sendTunnels: [],
-    receiveTunnels: [],
-    targetUrl: '',
-    sendTunnelError: null,
-    receiveTunnelError: null,
-    linkError: null,
-    sendLinkResolution: baseResolution,
-    manualPairOverride: false,
-  })
-  assert.deepEqual(
-    receiveDirect.map((s) => [s.id, s.status]),
-    [
-      ['direction', 'done'],
-      ['method', 'done'],
-      ['local-t3', 'active'],
-      ['inbound-pair', 'pending'],
-    ],
-  )
-  assert.match(receiveDirect[0].detail, /B → A/)
-
-  const receiveStcpReady = buildWizardSteps({
-    direction: 'receive',
-    transport: 'stcp',
-    twoWayMode: false,
-    serviceReady: true,
-    sendTunnels: [],
-    receiveTunnels: [
+  const snapshot = makeSnapshot({
+    profiles: [
+      // Same relay + same group1 -> MUST merge into one Two-way device card
       {
-        id: 't-rx',
+        id: 'p1-send',
+        label: 'Ubuntu Partner',
+        name: `wc-${group1}-a`,
+        direction: 'send',
+        relay: officialRelay,
+        localPort: 41001,
+      },
+      {
+        id: 'p1-rx',
+        label: 'Ubuntu Partner',
+        name: `wc-${group1}-b`,
         direction: 'receive',
-        name: 'host-rx',
-        localPort: 3773,
+        relay: officialRelay,
+        localPort: null,
+      },
+      // Same group1 on a DIFFERENT relay -> MUST NOT merge with officialRelay!
+      {
+        id: 'p1-custom',
+        label: 'Ubuntu Partner',
+        name: `wc-${group1}-a`,
+        direction: 'send',
+        relay: customRelay,
+        localPort: 41002,
+      },
+      // Duplicate display label "Ubuntu Partner" with different group2 -> MUST NOT merge!
+      {
+        id: 'p2-send',
+        label: 'Ubuntu Partner',
+        name: `wc-${group2}-a`,
+        direction: 'send',
+        relay: officialRelay,
+        localPort: 41003,
+      },
+      // Legacy v0.1.4 shortcuts sharing label "Legacy Desk" -> MUST NOT merge!
+      {
+        id: 'p-leg-1',
+        label: 'Legacy Desk',
+        name: 'desk-send',
+        direction: 'send',
+        relay: officialRelay,
+        localPort: 41004,
+      },
+      {
+        id: 'p-leg-2',
+        label: 'Legacy Desk',
+        name: 'desk-rx',
+        direction: 'receive',
+        relay: officialRelay,
+        localPort: null,
+      },
+    ],
+    links: [
+      // Existing v0.1.4 HTTPS link preserved as standalone T3-managed entry
+      {
+        id: 'env-https',
+        name: 'Old Direct Box',
+        method: 'https',
+        tunnelName: null,
+        lastConnected: '2026-12-26T10:00:00Z',
+        t3Version: '0.9.0',
+        reachable: false,
+        expired: false,
+        access: 'read-only',
+      },
+    ],
+  })
+
+  const groups = buildPeerGroups(snapshot, [{ name: 'Team Relay', ...customRelay }])
+  assert.equal(groups.length, 6)
+
+  const merged = groups.find((g) => g.groupId === group1 && g.isOfficialRelay)
+  assert.ok(merged)
+  assert.equal(merged.mode, 'two-way')
+  assert.ok(merged.sendLeg)
+  assert.ok(merged.receiveLeg)
+  assert.equal(merged.receiveLeg.inboundPermissionLabel, 'Unverified · Managed in T3 Code')
+
+  const diffRelayGroup = groups.find((g) => g.groupId === group1 && !g.isOfficialRelay)
+  assert.ok(diffRelayGroup)
+  assert.equal(diffRelayGroup.mode, 'send')
+  assert.equal(diffRelayGroup.relayName, 'Team Relay')
+
+  const legacyDirect = groups.find((g) => g.standaloneLink?.id === 'env-https')
+  assert.ok(legacyDirect)
+  assert.equal(legacyDirect.mode, 't3-only')
+  assert.equal(legacyDirect.isLegacyDirectLink, true)
+})
+
+test('running visitor tunnel stays unverified until verify_tunnel confirms peer, and skips pairing when access is non-null', () => {
+  const group = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+  const sendName = `wc-${group}-a`
+  const snapshot = makeSnapshot({
+    tunnels: [
+      {
+        id: 'tun-send-1',
+        direction: 'send',
+        name: sendName,
+        localPort: 45120,
         status: 'running',
         error: null,
       },
     ],
-    targetUrl: '',
-    sendTunnelError: null,
-    receiveTunnelError: null,
-    linkError: null,
-    sendLinkResolution: baseResolution,
-    manualPairOverride: false,
-  })
-  assert.deepEqual(
-    receiveStcpReady.map((s) => [s.id, s.status]),
-    [
-      ['direction', 'done'],
-      ['method', 'done'],
-      ['receive-tunnel', 'done'],
-      ['inbound-pair', 'active'],
-    ],
-  )
-})
-
-test('saved connections prioritize reconnecting profiles with active T3 links and surface blocking prerequisites', () => {
-  const profiles = [
-    {
-      id: 'p-running',
-      label: 'Already Running Peer',
-      name: 'peer-running',
-      direction: 'send',
-      relay: officialRelay,
-      localPort: 41001,
-    },
-    {
-      id: 'p-unlinked',
-      label: 'New Saved Peer',
-      name: 'peer-new',
-      direction: 'send',
-      relay: officialRelay,
-      localPort: 41002,
-    },
-    {
-      id: 'p-linked-stopped',
-      label: 'Ubuntu Build Box',
-      name: 'ubuntu-arm64',
-      direction: 'send',
-      relay: officialRelay,
-      localPort: 41003,
-    },
-  ]
-
-  const snapshot = makeSnapshot({
-    profiles,
-    tunnels: [
+    profiles: [
       {
-        id: 'tun-1',
+        id: 'prof-1',
+        label: 'Peer Mac',
+        name: sendName,
         direction: 'send',
-        name: 'peer-running',
-        localPort: 41001,
-        status: 'running',
+        relay: officialRelay,
+        localPort: 45120,
       },
     ],
-    links: [
-      {
-        id: 'env-ubuntu',
-        name: 'Ubuntu ARM64',
-        method: 'stcp',
-        tunnelName: 'ubuntu-arm64',
-        lastConnected: '2026-12-26T06:00:00Z',
-        t3Version: '0.9.0',
-        reachable: false,
-        expired: false,
+  })
+
+  // Running frpc alone must NOT report peer ready
+  const beforeVerify = buildPeerGroups(snapshot, [], {})
+  assert.equal(beforeVerify[0].sendLeg.reachabilityState, 'unverified')
+  assert.equal(beforeVerify[0].sendLeg.linkState, 'none')
+
+  // verify_tunnel succeeds without an existing link (access: null)
+  const verifiedUnpaired = buildPeerGroups(snapshot, [], {
+    'tun-send-1': {
+      status: 'verified',
+      target: { environmentId: 'env-peer', label: 'Alex MacBook', access: null },
+      checkedAt: 1000,
+    },
+  })
+  assert.equal(verifiedUnpaired[0].sendLeg.reachabilityState, 'verified')
+  assert.equal(verifiedUnpaired[0].sendLeg.linkState, 'none')
+
+  // verify_tunnel succeeds with matching valid link (access non-null) -> skip pairing
+  const verifiedLinked = buildPeerGroups(snapshot, [], {
+    'tun-send-1': {
+      status: 'verified',
+      target: {
+        environmentId: 'env-peer',
+        label: 'Alex MacBook',
         access: 'approval-required',
       },
-    ],
+      checkedAt: 2000,
+    },
   })
+  assert.equal(verifiedLinked[0].sendLeg.reachabilityState, 'verified')
+  assert.equal(verifiedLinked[0].sendLeg.linkState, 'valid')
 
-  const recommended = getRecommendedProfiles(snapshot, 'send')
-  assert.equal(recommended[0].profile.id, 'p-linked-stopped')
-  assert.equal(recommended[0].linkState, 'valid')
-  assert.match(recommended[0].guidance, /skip pairing/i)
-
-  const switchRelayBlocked = matchProfileState(
-    {
-      id: 'p-custom',
-      label: 'Custom Relay Peer',
-      name: 'custom-peer',
-      direction: 'send',
-      relay: customRelay,
-      localPort: 42000,
-    },
-    snapshot,
+  // Target change detector triggers clearing pairing code when environmentId changes
+  assert.equal(
+    didVerifiedTargetChange(
+      { environmentId: 'env-a', label: 'A', access: null },
+      { environmentId: 'env-a', label: 'A Renamed', access: null },
+    ),
+    false,
   )
-  assert.equal(switchRelayBlocked.blockedReason, 'switch-with-active-tunnels')
-  assert.equal(switchRelayBlocked.linkState, 'unverified-relay')
-
-  const receiveBlocked = matchProfileState(
-    {
-      id: 'p-rx',
-      label: 'Host Local T3',
-      name: 'host-mac',
-      direction: 'receive',
-      relay: officialRelay,
-      localPort: null,
-    },
-    makeSnapshot({ serviceReady: false }),
+  assert.equal(
+    didVerifiedTargetChange(
+      { environmentId: 'env-a', label: 'A', access: null },
+      { environmentId: 'env-b', label: 'B', access: null },
+    ),
+    true,
   )
-  assert.equal(receiveBlocked.blockedReason, 't3-service-not-ready')
 })
 
-test('existing valid T3 link skips pairing while expired link requires re-pairing', () => {
-  const validLink = {
-    id: 'env-1',
-    name: 'Teammate MacBook',
-    method: 'stcp',
-    tunnelName: 'desk-mac',
-    lastConnected: null,
-    t3Version: '0.9.0',
-    reachable: true,
-    expired: false,
-    access: 'approval-required',
-  }
-  const expiredLink = {
-    ...validLink,
-    id: 'env-2',
-    name: 'Expired Workstation',
-    tunnelName: 'old-box',
-    expired: true,
-  }
+test('Guest Access handles unclaimed, countdown reminders, renewable expiry, 24h final expiry, and banned priority', () => {
+  const unclaimed = resolveGuestState(
+    makeSnapshot({ guest: null, credential: 'missing' }),
+    0,
+  )
+  assert.equal(unclaimed.kind, 'unclaimed')
+  assert.equal(unclaimed.canClaim, true)
+  assert.equal(unclaimed.canConnect, false)
 
-  const snapshot = makeSnapshot({
-    links: [validLink, expiredLink],
-    tunnels: [
-      {
-        id: 't-1',
-        direction: 'send',
-        name: 'desk-mac',
-        localPort: 43111,
-        status: 'running',
+  // Active with 30m and 5m reminder thresholds via monotonic elapsed seconds
+  const activeStart = makeSnapshot({
+    guest: {
+      status: 'active',
+      expiresAt: 1800003600,
+      remainingSeconds: 2000,
+      renewalsLeft: 2,
+    },
+  })
+  assert.equal(resolveGuestState(activeStart, 0).reminderLevel, null)
+  assert.equal(resolveGuestState(activeStart, 250).reminderLevel, '30m')
+  assert.equal(resolveGuestState(activeStart, 1750).reminderLevel, '5m')
+
+  // 3rd renewal used: renewalsLeft = 0, still active until expiration
+  const lastWindow = resolveGuestState(
+    makeSnapshot({
+      guest: {
+        status: 'active',
+        expiresAt: 1800003600,
+        remainingSeconds: 3600,
+        renewalsLeft: 0,
       },
+    }),
+    0,
+  )
+  assert.equal(lastWindow.kind, 'active')
+  assert.equal(lastWindow.canConnect, true)
+  assert.equal(lastWindow.canRenew, false)
+
+  // Expired with renewals left -> manual restore allowed
+  const expiredRenewable = resolveGuestState(
+    makeSnapshot({
+      guest: {
+        status: 'expired',
+        expiresAt: 1800000000,
+        remainingSeconds: 0,
+        renewalsLeft: 1,
+      },
+    }),
+    0,
+  )
+  assert.equal(expiredRenewable.kind, 'expired-renewable')
+  assert.equal(expiredRenewable.canConnect, false)
+  assert.equal(expiredRenewable.canRenew, true)
+
+  // Expired with 0 renewals left -> Guest Access Expired
+  const expiredFinal = resolveGuestState(
+    makeSnapshot({
+      guest: {
+        status: 'expired',
+        expiresAt: 1800000000,
+        remainingSeconds: 0,
+        renewalsLeft: 0,
+      },
+    }),
+    0,
+  )
+  assert.equal(expiredFinal.kind, 'expired-final')
+  assert.equal(expiredFinal.headline, 'Guest Access Expired')
+  assert.equal(expiredFinal.canRenew, false)
+
+  // Banned ALWAYS overrides remainingSeconds > 0 and renewalsLeft > 0
+  const banned = resolveGuestState(
+    makeSnapshot({
+      guest: {
+        status: 'banned',
+        expiresAt: 1800099999,
+        remainingSeconds: 18000,
+        renewalsLeft: 3,
+      },
+    }),
+    0,
+  )
+  assert.equal(banned.kind, 'banned')
+  assert.equal(banned.canConnect, false)
+  assert.equal(banned.canRenew, false)
+  assert.equal(banned.canClaim, false)
+})
+
+test('join inspection guards unknown custom relays, active tunnel relay switches, and self-created direction conflicts', () => {
+  const createdOnThisDevice = createInvitation({ relay: officialRelay, mode: 'send' })
+  const parsedOwn = parseInvitation(createdOnThisDevice.token)
+  assert.equal(parsedOwn.ok, true)
+
+  const selfConflictSnapshot = makeSnapshot({
+    profiles: [
       {
-        id: 't-2',
+        id: 'own-p',
+        label: 'My Invite',
+        name: createdOnThisDevice.legs[0].name,
         direction: 'send',
-        name: 'old-box',
-        localPort: 43112,
-        status: 'running',
+        relay: officialRelay,
+        localPort: 41111,
       },
     ],
   })
+  const conflictCheck = inspectJoinInvitation(parsedOwn.invitation, selfConflictSnapshot, [])
+  assert.match(conflictCheck.directionConflictMessage, /Direction conflict/)
 
-  // Typed STCP tunnel name matches valid link -> skip pairing
-  const byName = resolveSendLinkSkipState({
-    snapshot,
-    transport: 'stcp',
-    tunnelName: 'desk-mac',
-    targetUrl: '',
-  })
-  assert.equal(byName.kind, 'skip-pairing')
-  assert.equal(byName.tunnelStatus, 'running')
-  assert.equal(byName.visitorUrl, 'http://127.0.0.1:43111')
+  const customInvite = createInvitation({ relay: customRelay, mode: 'two-way' })
+  const parsedCustom = parseInvitation(customInvite.token)
+  assert.equal(parsedCustom.ok, true)
 
-  // Selected visitor URL (including from ConnectionsPane direct preset) matches valid link -> skip pairing
-  const byVisitorUrl = resolveSendLinkSkipState({
-    snapshot,
-    transport: 'direct',
-    tunnelName: '',
-    targetUrl: 'http://127.0.0.1:43111',
-  })
-  assert.equal(byVisitorUrl.kind, 'skip-pairing')
-  assert.equal(byVisitorUrl.link.id, 'env-1')
-
-  // Wizard step marks pairing step as skipped unless manual override is toggled
-  const skippedSteps = buildWizardSteps({
-    direction: 'send',
-    transport: 'stcp',
-    twoWayMode: false,
-    serviceReady: true,
-    sendTunnels: snapshot.tunnels,
-    receiveTunnels: [],
-    targetUrl: 'http://127.0.0.1:43111',
-    sendTunnelError: null,
-    receiveTunnelError: null,
-    linkError: null,
-    sendLinkResolution: byVisitorUrl,
-    manualPairOverride: false,
-  })
-  assert.equal(skippedSteps[3].status, 'skipped')
-
-  const overriddenSteps = buildWizardSteps({
-    direction: 'send',
-    transport: 'stcp',
-    twoWayMode: false,
-    serviceReady: true,
-    sendTunnels: snapshot.tunnels,
-    receiveTunnels: [],
-    targetUrl: 'http://127.0.0.1:43111',
-    sendTunnelError: null,
-    receiveTunnelError: null,
-    linkError: null,
-    sendLinkResolution: byVisitorUrl,
-    manualPairOverride: true,
-  })
-  assert.equal(overriddenSteps[3].status, 'active')
-
-  // Expired link does not skip pairing
-  const expiredRes = resolveSendLinkSkipState({
-    snapshot,
-    transport: 'stcp',
-    tunnelName: '',
-    targetUrl: 'http://127.0.0.1:43112',
-  })
-  assert.equal(expiredRes.kind, 'expired-link')
-
-  // HTTPS or unrelated URL keeps pairing form active
-  const newPeerRes = resolveSendLinkSkipState({
-    snapshot,
-    transport: 'direct',
-    tunnelName: '',
-    targetUrl: 'https://peer.example.org',
-  })
-  assert.equal(newPeerRes.kind, 'pair-needed')
-  assert.equal(extractLoopbackPort('https://peer.example.org'), null)
-  assert.equal(extractLoopbackPort('http://127.0.0.1:43111'), 43111)
-})
-
-test('supports v0.1.4 Tunnel reconnecting/error and Snapshot.credential with hkTokenPresent fallback', () => {
-  const reconnecting = describeTunnelStatus({
-    id: 't-rec',
-    direction: 'send',
-    name: 'hk-peer',
-    localPort: 44010,
-    status: 'reconnecting',
-    error: null,
-  })
-  assert.equal(reconnecting.label, 'Reconnecting')
-  assert.equal(reconnecting.pillClass, 'pill-warn')
-  assert.equal(reconnecting.isReconnecting, true)
-  assert.match(reconnecting.detail, /duplicate tunnel/i)
-
-  const failedWithError = describeTunnelStatus({
-    id: 't-fail',
-    direction: 'receive',
-    name: 'hk-host',
-    localPort: 3773,
-    status: 'failed',
-    error: 'The relay rejected authentication.',
-  })
-  assert.equal(failedWithError.isFailed, true)
-  assert.equal(failedWithError.pillClass, 'pill-err')
-  assert.equal(failedWithError.detail, 'The relay rejected authentication.')
-
-  // Snapshot.credential takes precedence for the selected relay
-  assert.equal(
-    resolveRelayCredentialState(
-      makeSnapshot({ credential: 'saved', hkTokenPresent: false }),
-      officialRelay,
-    ),
-    'saved',
+  const unknownRelayCheck = inspectJoinInvitation(
+    parsedCustom.invitation,
+    makeSnapshot({
+      serviceReady: false,
+      servicePort: null,
+      tunnels: [
+        {
+          id: 't1',
+          direction: 'send',
+          name: 'active-hk',
+          localPort: 42000,
+          status: 'running',
+          error: null,
+        },
+      ],
+    }),
+    [],
   )
+  assert.equal(unknownRelayCheck.relayMatchesCurrent, false)
+  assert.equal(unknownRelayCheck.isKnownRelay, false)
+  assert.equal(unknownRelayCheck.requiresStopBeforeSwitch, true)
+  assert.equal(unknownRelayCheck.exposesLocalT3, true)
+  assert.equal(unknownRelayCheck.needsLocalT3Start, true)
+
+  // Upgraded custom relay in snapshot.relay appears automatically in My Servers
+  const myServers = collectMyServers(makeSnapshot({ relay: customRelay }), [])
+  assert.equal(myServers.length, 1)
+  assert.equal(myServers[0].host, customRelay.host)
+  assert.equal(formatRelayName(officialRelay, officialRelay, legacyRelay, []), 'Hong Kong')
   assert.equal(
-    resolveRelayCredentialState(
-      makeSnapshot({ credential: 'missing', hkTokenPresent: null }),
-      officialRelay,
-    ),
-    'missing',
-  )
-  // Alternate relay does not inherit selected relay's credential state
-  assert.equal(
-    resolveRelayCredentialState(
-      makeSnapshot({ relay: officialRelay, credential: 'saved' }),
-      customRelay,
-    ),
-    'unchecked',
-  )
-  // Legacy hkTokenPresent fallback on Linux when Snapshot.credential is absent
-  assert.equal(
-    resolveRelayCredentialState(
-      makeSnapshot({ platform: 'linux', hkTokenPresent: false }),
-      officialRelay,
-    ),
-    'missing',
-  )
-  assert.equal(
-    resolveRelayCredentialState(
-      makeSnapshot({ platform: 'linux', hkTokenPresent: true }),
-      officialRelay,
-    ),
-    'saved',
-  )
-  const legacyRelay = { host: '150.109.74.164', port: 7000 }
-  assert.equal(
-    formatRelayDisplay(legacyRelay, officialRelay, legacyRelay),
+    formatRelayDisplay(legacyRelay, officialRelay, legacyRelay, []),
     'Legacy Hong Kong (150.109.74.164:7000)',
   )
 })
 
-test('three-credential guide and error diagnostics stay distinct and never emit macOS-only copy on Linux', () => {
+test('wizard steps, reconnect priority, Linux copy guard, and zero Direct fallback', () => {
   const macOSForbiddenOnLinux = /\bthis Mac\b|Keychain|⌘/i
+  const directForbidden = /\bchoose Direct\b|\bswitch to Direct\b|\bDirect T3 URL\b/i
 
-  const linuxGuide = getCredentialGuide('linux', 'missing', true)
+  const guestState = resolveGuestState(makeSnapshot({ platform: 'linux' }), 0)
+  const linuxGuide = getCredentialGuide('linux', guestState, true)
   assert.equal(linuxGuide.length, 3)
-  assert.deepEqual(
-    linuxGuide.map((item) => item.id),
-    ['relay', 'stcp', 'pairing'],
-  )
   for (const item of linuxGuide) {
     for (const text of [item.badge, item.title, item.holder, item.purpose, item.storageRule]) {
       assert.doesNotMatch(text, macOSForbiddenOnLinux)
+      assert.doesNotMatch(text, directForbidden)
     }
   }
-  assert.doesNotMatch(formatCredentialMissingNotice('linux', true), macOSForbiddenOnLinux)
-  assert.doesNotMatch(formatCredentialMissingNotice('linux', false), macOSForbiddenOnLinux)
 
   const sampleErrors = [
+    ['guest', 'Guest identity is banned on Hong Kong relay.'],
+    ['guest', 'Guest token expired.'],
     ['tunnel', 'Relay access is missing or locked in Keychain.'],
     ['tunnel', 'The relay certificate could not be verified (x509).'],
-    ['tunnel', 'Port 41200 is busy. Close its other listener before restarting this link.'],
+    ['tunnel', 'Proxy name already exists on server.'],
+    ['tunnel', 'Port 41200 is busy.'],
     ['tunnel', 'Start T3 Code on this device before accepting a connection.'],
-    ['pairing', 'Already linked. Review the existing access in T3 Code.'],
-    ['pairing', 'Connection refused at 127.0.0.1:41200.'],
-    ['pairing', 'Link failed. Check the address, service and one-time code in T3 Code.'],
+    ['verify', 'Connection refused at 127.0.0.1:41200.'],
+    ['pairing', 'Already linked.'],
+    ['pairing', 'Target environment changed during pairing.'],
+    ['pairing', 'One-time code expired.'],
   ]
 
-  const categories = []
   for (const [stage, raw] of sampleErrors) {
     const diag = classifyStepFailure(stage, raw, 'linux')
-    categories.push(diag.category)
     assert.doesNotMatch(diag.hint, macOSForbiddenOnLinux)
-    assert.doesNotMatch(diag.retryLabel, macOSForbiddenOnLinux)
+    assert.doesNotMatch(diag.hint, directForbidden)
   }
 
-  assert.deepEqual(categories, [
-    'credential',
-    'tls',
-    'port-busy',
-    't3-service',
-    'already-linked',
-    'unreachable',
-    'pairing-code',
-  ])
+  const block = evaluateReconnectBlocking(
+    officialRelay,
+    false,
+    makeSnapshot({ platform: 'linux', frpcAvailable: false }),
+  )
+  assert.equal(block.reason, 'frpc-unavailable')
+  assert.doesNotMatch(block.message, directForbidden)
+
+  const createSteps = buildWizardSteps({
+    entryMode: 'create',
+    collaborationMode: 'two-way',
+    relayReady: true,
+    invitationValid: false,
+    tunnelsStarted: true,
+    tunnelError: false,
+    needsSendPairing: true,
+    sendVerified: true,
+    sendLinkSkipped: true,
+    sendLinked: false,
+    pairingError: false,
+  })
+  assert.deepEqual(
+    createSteps.map((s) => [s.id, s.status]),
+    [
+      ['mode-relay', 'done'],
+      ['create-invite', 'done'],
+      ['t3-pair', 'skipped'],
+    ],
+  )
+
+  const tunnelSummary = describeTunnelStatus({
+    id: 't-rec',
+    direction: 'send',
+    name: 'wc-11111111111111111111111111111111-a',
+    localPort: 44010,
+    status: 'reconnecting',
+    error: null,
+  })
+  assert.equal(tunnelSummary.isReconnecting, true)
+
+  // Reconnect recommendation prioritizes stopped profiles with valid T3 links
+  const groups = buildPeerGroups(
+    makeSnapshot({
+      profiles: [
+        {
+          id: 'p-unlinked',
+          label: 'New Peer',
+          name: 'peer-new',
+          direction: 'send',
+          relay: officialRelay,
+          localPort: 41001,
+        },
+        {
+          id: 'p-linked',
+          label: 'Linked Peer',
+          name: 'peer-linked',
+          direction: 'send',
+          relay: officialRelay,
+          localPort: 41002,
+        },
+      ],
+      links: [
+        {
+          id: 'env-linked',
+          name: 'Linked Peer',
+          method: 'stcp',
+          tunnelName: 'peer-linked',
+          lastConnected: null,
+          t3Version: '0.9.0',
+          reachable: false,
+          expired: false,
+          access: 'approval-required',
+        },
+      ],
+    }),
+  )
+  const recommended = getRecommendedReconnectGroups(groups)
+  assert.equal(recommended[0].displayName, 'Linked Peer')
 })
 
-test('the native match covers direct addresses and never infers access from a different listener', () => {
-  const direct = { id: 'direct', name: 'Remote', method: 'https', expired: false }
-  const snapshot = makeSnapshot({ links: [direct] })
-  const input = { snapshot, transport: 'direct', targetUrl: 'https://example.org', tunnelName: '' }
-  assert.equal(resolveSendLinkSkipState(input).kind, 'pair-needed')
-  const result = resolveSendLinkSkipState({ ...input, matchedId: direct.id })
-  assert.equal(result.kind, 'skip-pairing')
-  assert.equal(result.tunnelName, null)
-  direct.expired = true
-  assert.equal(resolveSendLinkSkipState({ ...input, matchedId: direct.id }).kind, 'expired-link')
-  for (const endpoint of [
-    'http://[::1]:43111',
-    'http://127.0.0.2:43111',
-    'http://127.0.0.1:43111/?token=example',
-  ]) {
-    assert.equal(extractLoopbackPort(endpoint), null)
-  }
+test('a stored credential waits for a server response and stays scoped to its relay', () => {
+  const pending = makeSnapshot({ guest: null, credential: 'saved' })
+  assert.equal(resolveGuestState(pending).canConnect, false)
+  assert.equal(resolveGuestState(pending).canRefresh, true)
+  const other = makeSnapshot({ relay: customRelay, credential: 'saved', guest: null })
+  assert.equal(resolveGuestState(other, 0, officialRelay).canClaim, true)
+  assert.equal(resolveGuestState(other).canConnect, true)
 })

@@ -2,6 +2,8 @@ import { invoke } from '@tauri-apps/api/core'
 
 export type Relay = { host: string; port: number }
 export type Direction = 'send' | 'receive'
+export type CollaborationMode = 'send' | 'receive' | 'two-way'
+
 export type TunnelInput = {
   direction: Direction
   name: string
@@ -9,6 +11,7 @@ export type TunnelInput = {
   expectedRelay: Relay
   servicePort?: number
 }
+
 export type Tunnel = {
   id: string
   direction: Direction
@@ -17,7 +20,31 @@ export type Tunnel = {
   status: 'starting' | 'running' | 'reconnecting' | 'failed'
   error: string | null
 }
-export type LinkInput = { url: string; code: string; access: 'approval-required' | 'read-only' }
+
+export type GuestStatus = 'active' | 'expired' | 'revoked' | 'banned'
+
+export type GuestAccess = {
+  status: GuestStatus
+  expiresAt: number
+  remainingSeconds: number
+  renewalsLeft: number
+}
+
+export type GuestAction = 'claim' | 'refresh' | 'renew'
+
+export type VerifiedTunnel = {
+  environmentId: string
+  label: string
+  access: string | null
+}
+
+export type LinkInput = {
+  id: string
+  environmentId: string
+  code: string
+  access: 'approval-required' | 'read-only'
+}
+
 export type Profile = {
   id: string
   label: string
@@ -26,7 +53,9 @@ export type Profile = {
   relay: Relay
   localPort: number | null
 }
+
 export type ProfileInput = Omit<Profile, 'localPort' | 'id'> & { id?: string }
+
 export type LinkedEnvironment = {
   method: 'https' | 'loopback' | 'stcp' | null
   tunnelName: string | null
@@ -38,9 +67,11 @@ export type LinkedEnvironment = {
   expired: boolean
   access: string | null
 }
+
 export type ReleaseCheck =
   | { status: 'available'; version: string; notes: string; installer: string | null }
   | { status: 'current'; version: string }
+
 export type Snapshot = {
   platform: 'macos' | 'linux'
   hkTokenPresent: boolean | null
@@ -60,11 +91,14 @@ export type Snapshot = {
   frpcAvailable: boolean
   tunnels: Tunnel[]
   profiles: Profile[]
+  guest: GuestAccess | null
+  guestError: string | null
 }
 
 export const api = {
   snapshot: () => invoke<Snapshot>('snapshot'),
-  linkForUrl: (url: string) => invoke<string | null>('link_for_url', { url }),
+  guestAccess: (action: GuestAction) => invoke<void>('guest_access', { action }),
+  verifyTunnel: (id: string) => invoke<VerifiedTunnel>('verify_tunnel', { id }),
   link: (input: LinkInput) => invoke<void>('link', { input }),
   unlink: (environmentId: string) => invoke<boolean>('unlink', { environmentId }),
   openT3: () => invoke<void>('open_t3'),

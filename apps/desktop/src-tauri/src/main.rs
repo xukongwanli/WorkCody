@@ -52,12 +52,9 @@ async fn background<T: Send + 'static>(
 }
 
 #[tauri::command]
-async fn snapshot(
-    state: tauri::State<'_, Shared>,
-    index: tauri::State<'_, Mutex<t3::LinkIndex>>,
-) -> Result<Snapshot, String> {
+async fn snapshot(state: tauri::State<'_, Shared>) -> Result<Snapshot, String> {
     let manager = state.inner().clone();
-    let snapshot = background(move || {
+    background(move || {
         #[cfg(feature = "ui-check")]
         if ui_check::enabled() {
             return Ok(Snapshot::new(
@@ -79,19 +76,25 @@ async fn snapshot(
         let relay = manager.view();
         Ok(Snapshot::new(local, relay))
     })
-    .await?;
-    index.lock().unwrap().refresh(&snapshot.local.links);
-    Ok(snapshot)
+    .await
 }
 
 #[tauri::command]
-fn link_for_url(url: String, index: tauri::State<'_, Mutex<t3::LinkIndex>>) -> Option<String> {
-    index.lock().unwrap().lookup(&url)
+async fn verify_tunnel(id: String, state: tauri::State<'_, Shared>) -> Result<t3::Target, String> {
+    let state = state.inner().clone();
+    background(move || {
+        let port = state.lock().unwrap().visitor_port(&id)?;
+        let result = t3::verify(port)?;
+        state.lock().unwrap().visitor_port(&id)?;
+        Ok(result)
+    })
+    .await
 }
 
 #[tauri::command]
-async fn link(input: t3::LinkInput) -> Result<(), String> {
-    background(move || t3::link(input)).await
+async fn link(input: t3::LinkInput, state: tauri::State<'_, Shared>) -> Result<(), String> {
+    let state = state.inner().clone();
+    background(move || t3::link(input, |id| state.lock().unwrap().visitor_port(id))).await
 }
 
 #[tauri::command]
@@ -129,6 +132,15 @@ async fn open_t3() -> Result<(), String> {
 async fn save_relay(input: Relay, state: tauri::State<'_, Shared>) -> Result<(), String> {
     let state = state.inner().clone();
     background(move || state.lock().unwrap().save(input)).await
+}
+
+#[tauri::command]
+async fn guest_access(
+    action: relay::guest::Action,
+    state: tauri::State<'_, Shared>,
+) -> Result<(), String> {
+    let state = state.inner().clone();
+    background(move || Manager::guest_access(&state, action)).await
 }
 
 #[tauri::command]
@@ -223,17 +235,11 @@ fn main() {
     // CLI helpers run without a display and use the same bundled FRPC as the GUI.
     let option = std::env::args().nth(1);
     let action = match option.as_deref() {
-        #[cfg(target_os = "linux")]
-        Some("--setup-hk") => Some(linux_token::setup()),
-        Some("--check-hk" | "--provision-hk") => Some(
+        Some("--setup-hk" | "--provision-hk") => Some(Err("Open WorkCody and choose Continue as Guest. Shared credentials are no longer accepted.".into())),
+        Some("--check-hk") => Some(
             tauri::utils::platform::resource_dir(context.package_info(), &Default::default())
                 .map_err(|_| "Could not locate the WorkCody resources.".to_string())
-                .and_then(|dir| {
-                    relay::check_hk(
-                        &dir.join("resources"),
-                        option.as_deref() == Some("--provision-hk"),
-                    )
-                }),
+                .and_then(|dir| relay::check_hk(&dir.join("resources"))),
         ),
         _ => None,
     };
@@ -269,11 +275,17 @@ fn main() {
             let manager = Manager::load(config, app.path().resource_dir()?.join("resources"));
             let state = Arc::new(Mutex::new(manager));
             app.manage(state.clone());
-            app.manage(Mutex::new(t3::LinkIndex::default()));
             #[cfg(feature = "ui-check")]
             if ui_check::enabled() {
                 ui_check::start(app.handle().clone());
             }
+            let access = state.clone();
+            thread::spawn(move || loop {
+                if access.lock().unwrap().refresh_due() {
+                    let _ = Manager::guest_access(&access, relay::guest::Action::Background);
+                }
+                thread::sleep(Duration::from_secs(3));
+            });
             thread::spawn(move || loop {
                 thread::sleep(Duration::from_secs(3));
                 if state.lock().unwrap().active() {
@@ -285,7 +297,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             snapshot,
-            link_for_url,
+            verify_tunnel,
             link,
             unlink,
             open_t3,
@@ -294,6 +306,7 @@ fn main() {
             open_releases,
             save_relay,
             test_relay,
+            guest_access,
             move_hk_profiles,
             save_profile,
             forget_profile,

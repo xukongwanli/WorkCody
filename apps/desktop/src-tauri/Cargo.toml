@@ -1,10 +1,10 @@
 [package]
 name = "workcody"
-version = "0.1.4"
+version = "0.1.5"
 edition = "2021"
 publish = false
 authors = ["WorkCody"]
-description = "Connect T3 Code environments with direct links and private STCP tunnels"
+description = "Connect T3 Code environments with private STCP tunnels"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -26,7 +26,6 @@ security-framework = "3"
 core-foundation = "0.10"
 
 [target.'cfg(target_os = "linux")'.dependencies]
-rpassword = "7"
 rustix = { version = "1", features = ["fs", "process"] }
 
 [features]

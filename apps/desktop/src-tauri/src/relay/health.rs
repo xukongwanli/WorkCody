@@ -51,7 +51,11 @@ impl Relay {
         }
         let result = ItemSearchOptions::new()
             .class(ItemClass::generic_password())
-            .service(KEYCHAIN_SERVICE)
+            .service(if self.official() {
+                GUEST_SERVICE
+            } else {
+                KEYCHAIN_SERVICE
+            })
             .account(&self.account())
             .load_attributes(true)
             .search();
@@ -94,6 +98,10 @@ pub(super) fn failure(line: &str) -> Option<&'static str> {
     let line = line.to_ascii_lowercase();
     if line.contains("x509:") || line.contains("certificate") && line.contains("tls") {
         Some(CERTIFICATE)
+    } else if line.contains("guest access denied") {
+        Some("Guest access denied. Refresh Hong Kong access before reconnecting.")
+    } else if line.contains("tunnel name already reserved") {
+        Some("Another guest owns this tunnel. Create a new invitation or use the original guest.")
     } else if line.contains("token in login")
         || line.contains("authentication failed")
         || line.contains("authorization failed")
@@ -143,7 +151,7 @@ impl Login {
 pub(super) type LastLogin = Arc<Mutex<Option<Login>>>;
 
 pub(super) fn probe(resources: &Path, relay: &Relay, token: Option<&[u8]>) -> Result<(), String> {
-    let config = client_config(relay, resources, token.is_some());
+    let config = client_config(relay, resources, token);
     // No visitor, proxy, listener, T3 calls or local forwarding.
     let (mut child, _config) = spawn(resources, &config, &json!({}), token, false)?;
     let stdout = child.stdout.take().expect("frpc stdout is piped");
@@ -172,12 +180,17 @@ pub(super) fn probe(resources: &Path, relay: &Relay, token: Option<&[u8]>) -> Re
 
 impl Manager {
     pub(super) fn sync_credential(&mut self) {
-        self.update_credential(self.settings.relay.revision());
+        // The claim can write a new credential while a snapshot is being read.
+        // Let the request reconcile that revision once, under the same lock.
+        if !self.access.blocks_switch() {
+            self.update_credential(self.settings.relay.revision());
+        }
     }
 
     fn update_credential(&mut self, revision: Credential) {
         if self.credential != revision {
             self.credential = revision;
+            self.access = guest::Access::default();
             // Detach old readers too. A late event cannot authenticate a new credential.
             self.login = LastLogin::default();
             for session in self.sessions.values() {
@@ -195,6 +208,10 @@ impl Manager {
                 );
             }
             manager.sync_credential();
+            if let Err(error) = manager.require_guest() {
+                *manager.login.lock().unwrap() = Some(Login::new(Instant::now(), Some(error)));
+                return Ok(());
+            }
             manager.testing = true;
             (manager.resources.clone(), manager.login.clone())
         };

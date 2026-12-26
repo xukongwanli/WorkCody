@@ -1,4 +1,4 @@
-//! Owner-managed token for the Hong Kong preset. No credential is returned over IPC.
+//! Guest credential for the Hong Kong preset. No credential is returned over IPC.
 use crate::process;
 use rustix::{
     fs::{open, Mode, OFlags},
@@ -13,19 +13,18 @@ use std::{
 };
 use tempfile::NamedTempFile;
 
-const SETUP_HINT: &str =
-    "Run workcody --setup-hk as your desktop user to set up the Hong Kong relay.";
+const SETUP_HINT: &str = "Continue as Guest to set up Hong Kong access.";
 const INVALID: &str = "Expected a single FRP token of 1–4096 bytes, without whitespace.";
 const INSECURE: &str =
     "Use a regular relay token file owned by you with mode 0600 in a private workcody directory.";
 
-fn path(legacy: bool) -> Result<PathBuf, String> {
+fn path() -> Result<PathBuf, String> {
     let base = env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .or_else(|| process::home().map(|p| p.join(".config")))
         .ok_or("Cannot locate the current user's config directory.")?;
-    Ok(base.join("workcody").join(filename(legacy)))
+    Ok(base.join("workcody").join("hk.guest-v1.token"))
 }
 
 fn check_directory(dir: &Path) -> Result<(), String> {
@@ -74,16 +73,16 @@ fn read(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-fn filename(legacy: bool) -> String {
-    if legacy {
-        "hk.token".into()
-    } else {
-        format!("{}-{}.token", crate::relay::HK, crate::relay::HK_PORT)
+pub fn load() -> Result<Option<Vec<u8>>, String> {
+    let path = path()?;
+    match fs::symlink_metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        _ => read(&path).map(Some),
     }
 }
 
-pub fn load(legacy: bool) -> Result<Vec<u8>, String> {
-    read(&path(legacy)?)
+pub fn store(bytes: &[u8]) -> Result<(), String> {
+    save(&path()?, bytes)
 }
 
 fn save(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -101,22 +100,8 @@ fn save(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .and_then(|_| temp.write_all(bytes))
         .and_then(|_| temp.as_file().sync_all())
         .map_err(|_| "Cannot write the token file.")?;
-    temp.persist(path)
+    temp.persist_noclobber(path)
         .map_err(|_| "Cannot save the token file.")?;
-    Ok(())
-}
-
-pub fn setup() -> Result<(), String> {
-    if geteuid().is_root() {
-        return Err("Run workcody --setup-hk as your desktop user, without sudo.".into());
-    }
-    let path = path(false)?;
-    eprintln!("WorkCody will save the Hong Kong FRP token as plaintext, replacing any previous token at {} (mode 0600).", path.display());
-    let secret =
-        rpassword::prompt_password("FRP token (hidden, Enter to save, Ctrl+C to cancel): ")
-            .map_err(|_| "A terminal is required for hidden input.")?;
-    save(&path, secret.as_bytes())?;
-    println!("Saved. Run workcody --check-hk to verify the relay login.");
     Ok(())
 }
 
@@ -128,8 +113,8 @@ mod tests {
     #[test]
     fn setup_never_reuses_or_replaces_the_legacy_token() {
         let dir = tempfile::tempdir().unwrap();
-        let old = dir.path().join(filename(true));
-        let new = dir.path().join(filename(false));
+        let old = dir.path().join("hk.token");
+        let new = dir.path().join("hk.guest-v1.token");
         save(&old, b"old").unwrap();
         assert!(read(&new).is_err());
         save(&new, b"new").unwrap();
@@ -147,8 +132,8 @@ mod tests {
             assert!(save(&path, invalid).is_err());
         }
         assert_eq!(read(&path).unwrap(), b"example-only");
-        save(&path, b"replacement").unwrap();
-        assert_eq!(read(&path).unwrap(), b"replacement");
+        assert!(save(&path, b"replacement").is_err());
+        assert_eq!(read(&path).unwrap(), b"example-only");
         assert_eq!(fs::read_dir(path.parent().unwrap()).unwrap().count(), 1);
     }
 
