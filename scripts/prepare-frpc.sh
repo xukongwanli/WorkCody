@@ -27,6 +27,11 @@ else
   printf '%s  %s\n' "$digest" "$archive" | shasum -a 256 -c -
 fi
 tar xzf "$archive" "$package/frpc" "$package/LICENSE"
+# The test server stays in the isolated builder. Never add it to app resources.
+if [ "${1:-}" = "--test-server" ]; then
+  tar xzf "$archive" "$package/frps"
+  install -m 755 "$package/frps" "${WORKCODY_TEST_FRPS:?Set an absolute test server path}"
+fi
 install -m 755 "$package/frpc" "$dest/frpc"
 install -m 644 "$package/LICENSE" "$dest/frp-LICENSE"
 "$dest/frpc" --version

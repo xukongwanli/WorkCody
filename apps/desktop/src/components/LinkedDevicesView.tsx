@@ -135,6 +135,7 @@ function resolveTunnelStatus(device: LinkedEnvironment, tunnels: readonly Tunnel
     const [pillClass, label] = {
       running: ['pill-ok', strings.tunnels.statusRunning],
       starting: ['pill-warn', strings.tunnels.statusStarting],
+      reconnecting: ['pill-warn', strings.tunnels.statusReconnecting],
       failed: ['pill-err', strings.tunnels.statusFailed],
       stopped: ['pill-warn', deviceCopy.tunnelStopped],
     }[kind]
@@ -359,14 +360,14 @@ export function LinkedDevicesView({
                   </span>
                 </>
               ) : null}
-              {tunnelState.kind === 'starting' ? (
+              {tunnelState.kind === 'starting' || tunnelState.kind === 'reconnecting' ? (
                 <code className="device-inline-code selectable">{tunnelState.tunnelName}</code>
               ) : null}
               {tunnelState.kind === 'failed' ? (
                 <>
                   <code className="device-inline-code selectable">{tunnelState.tunnelName}</code>
                   {' · '}
-                  {strings.tunnels.failedHint}
+                  {tunnelState.matchedTunnel?.error ?? strings.tunnels.failedHint}
                 </>
               ) : null}
               {tunnelState.kind === 'stopped' ? (

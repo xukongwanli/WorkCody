@@ -26,6 +26,7 @@ dpkg-deb -x "$deb" "$work"
 resources="$work/usr/lib/WorkCody/resources"
 test -x "$work/usr/bin/workcody"
 test -s "$resources/hong-kong.crt"
+test -s "$resources/hong-kong-legacy.crt"
 test -s "$resources/frp-LICENSE"
 test "$("$resources/frpc" --version)" = 0.72.1
 mkdir -p "$root/artifacts/linux"

@@ -128,7 +128,7 @@ export const enStrings = {
     ],
   },
   tunnels: {
-    heading: 'Active STCP Tunnels',
+    heading: 'STCP Tunnels',
     subheading:
       'Stopping a tunnel pauses forwarding. T3 permissions stay in place.',
     newTunnelAction: 'Start STCP Tunnel…',
@@ -137,6 +137,7 @@ export const enStrings = {
     directionReceive: 'Receive · Host T3',
     statusStarting: 'Starting…',
     statusRunning: 'Running',
+    statusReconnecting: 'Reconnecting',
     statusFailed: 'Failed',
     visitorEndpointLabel: 'Local visitor URL',
     receiveEndpointLabel: (port: number) => `Forwarding loopback T3 (:${port})`,

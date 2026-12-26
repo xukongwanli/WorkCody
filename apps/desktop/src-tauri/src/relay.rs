@@ -1,11 +1,19 @@
 //! One frpc per direction. Relay settings never contain credentials.
 //! A dropped session terminates its own child.
+mod health;
+#[cfg(test)]
+mod loopback;
+mod migration;
+mod session;
+
 use crate::{process, t3};
 use command_fds::{CommandFdExt, FdMapping};
+use health::{probe, Credential, LastLogin, Login};
 #[cfg(target_os = "macos")]
 use security_framework::passwords::get_generic_password;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use session::{Session, Status};
 use std::{
     collections::BTreeMap,
     fs,
@@ -20,8 +28,8 @@ use std::{
 use tempfile::NamedTempFile;
 use uuid::Uuid;
 
-const HK: &str = "150.109.74.164";
-const HK_PORT: u16 = 7000;
+pub(crate) const HK: &str = "hk.relay.workcody.app";
+pub(crate) const HK_PORT: u16 = 7000;
 #[cfg(target_os = "macos")]
 const KEYCHAIN_SERVICE: &str = "app.workcody.relay";
 
@@ -58,21 +66,33 @@ impl Relay {
         format!("{}:{}", self.host, self.port)
     }
 
-    #[cfg(target_os = "linux")]
     fn credential(&self) -> Result<Option<Vec<u8>>, String> {
+        #[cfg(feature = "ui-check")]
+        if crate::ui_check::enabled() {
+            return Err("Test fixture has no relay credential.".into());
+        }
+        self.load_credential()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn load_credential(&self) -> Result<Option<Vec<u8>>, String> {
         // Never send the operator token to a custom host or a different port.
-        if *self == Self::hk() {
-            crate::linux_token::load().map(Some)
+        if *self == Self::legacy() {
+            crate::linux_token::load(true).map(Some).map_err(|_| {
+                "Legacy relay access is missing. Switch to Hong Kong or use Direct.".into()
+            })
+        } else if *self == Self::hk() {
+            crate::linux_token::load(false).map(Some)
         } else {
             Ok(None)
         }
     }
 
     #[cfg(target_os = "macos")]
-    fn credential(&self) -> Result<Option<Vec<u8>>, String> {
+    fn load_credential(&self) -> Result<Option<Vec<u8>>, String> {
         match get_generic_password(KEYCHAIN_SERVICE, &self.account()) {
             Ok(token) if !token.is_empty() && token.len() <= 4096 => Ok(Some(token)),
-            Err(e) if e.code() == -25300 && *self != Self::hk() => Ok(None),
+            Err(e) if e.code() == -25300 && !self.official() => Ok(None),
             _ => Err("Relay access is missing or locked in macOS Keychain. Use an authorized Mac or choose Direct. Never ask a teammate for the server token.".into()),
         }
     }
@@ -174,14 +194,6 @@ impl TunnelInput {
     }
 }
 
-#[derive(Clone, Copy, Serialize, Debug, PartialEq)]
-#[serde(rename_all = "lowercase")]
-pub enum Status {
-    Starting,
-    Running,
-    Failed,
-}
-
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Tunnel {
@@ -190,49 +202,18 @@ pub struct Tunnel {
     direction: Direction,
     local_port: u16,
     status: Status,
-}
-
-struct Session {
-    child: Child,
-    status: Arc<Mutex<Status>>,
-    direction: Direction,
-    name: String,
-    port: u16,
-    starting_since: Option<Instant>,
-}
-
-impl Drop for Session {
-    fn drop(&mut self) {
-        process::stop(&mut self.child);
-    }
-}
-
-impl Session {
-    fn status(&mut self) -> Status {
-        let mut state = self.status.lock().unwrap();
-        let timed_out = if *state == Status::Starting {
-            self.starting_since
-                .get_or_insert_with(Instant::now)
-                .elapsed()
-                > Duration::from_secs(25)
-        } else {
-            self.starting_since = None;
-            false
-        };
-        if !matches!(self.child.try_wait(), Ok(None)) || timed_out {
-            *state = Status::Failed;
-        }
-        if *state == Status::Failed {
-            process::stop(&mut self.child);
-        }
-        *state
-    }
+    error: Option<&'static str>,
 }
 
 pub struct Manager {
     resources: PathBuf,
     path: PathBuf,
     settings: Settings,
+    backup: Option<Settings>,
+    settings_error: Option<String>,
+    credential: Credential,
+    login: LastLogin,
+    testing: bool,
     sessions: BTreeMap<String, Session>,
     closing: bool,
 }
@@ -242,32 +223,57 @@ pub struct Manager {
 pub struct View {
     pub relay: Relay,
     pub official_relay: Relay,
+    legacy_relay: Relay,
+    settings_error: Option<String>,
+    credential: &'static str,
+    authentication: Option<Login>,
     pub frpc_available: bool,
     pub tunnels: Vec<Tunnel>,
     profiles: Vec<ProfileView>,
 }
 
+#[cfg(target_os = "linux")]
+impl View {
+    pub fn hk_token_present(&self) -> bool {
+        if self.relay == self.official_relay {
+            self.credential == "saved"
+        } else {
+            crate::linux_token::load(false).is_ok()
+        }
+    }
+}
+
 impl Manager {
     pub fn load(dir: PathBuf, resources: PathBuf) -> Self {
         let path = dir.join("relay.json");
-        let settings = fs::read(&path)
-            .ok()
-            .and_then(|b| serde_json::from_slice::<Settings>(&b).ok())
-            .filter(|s| s.relay.valid())
-            .unwrap_or_default();
+        let (settings, backup, settings_error) = match Settings::read(&path) {
+            Ok((settings, backup)) => (settings, backup, None),
+            Err(error) => (Settings::default(), None, Some(error)),
+        };
         Self {
             resources,
             path,
             settings,
+            backup,
+            settings_error,
+            credential: Credential::default(),
+            login: LastLogin::default(),
+            testing: false,
             sessions: BTreeMap::new(),
             closing: false,
         }
     }
 
     fn persist(&self, settings: &Settings) -> Result<(), String> {
+        if let Some(error) = &self.settings_error {
+            return Err(error.clone());
+        }
         let dir = self.path.parent().ok_or("Invalid settings path.")?;
         let save = || -> io::Result<()> {
             fs::create_dir_all(dir)?;
+            if let Some(original) = &self.backup {
+                original.backup(dir)?;
+            }
             let mut file = NamedTempFile::new_in(dir)?;
             serde_json::to_writer(&mut file, settings)?;
             file.persist(&self.path)?;
@@ -288,6 +294,10 @@ impl Manager {
             ..self.settings.clone()
         };
         self.persist(&next)?;
+        if next.relay != self.settings.relay {
+            self.credential = Credential::default();
+            self.login = LastLogin::default();
+        }
         self.settings = next;
         Ok(())
     }
@@ -342,7 +352,7 @@ impl Manager {
     }
 
     pub fn visitor_name(&self, port: u16) -> Option<String> {
-        let prefix = format!("{}/", self.settings.relay.account());
+        let prefix = format!("{}/", self.settings.relay.port_namespace());
         self.settings.ports.iter().find_map(|(key, &reserved)| {
             if reserved != port {
                 return None;
@@ -352,20 +362,29 @@ impl Manager {
     }
 
     pub fn view(&mut self) -> View {
+        self.sync_credential();
         let tunnels = self
             .sessions
             .iter_mut()
-            .map(|(id, s)| Tunnel {
-                id: id.clone(),
-                name: s.name.clone(),
-                direction: s.direction,
-                local_port: s.port,
-                status: s.status(),
+            .map(|(id, s)| {
+                let (status, error) = s.status();
+                Tunnel {
+                    id: id.clone(),
+                    name: s.name.clone(),
+                    direction: s.direction,
+                    local_port: s.port,
+                    status,
+                    error,
+                }
             })
             .collect();
         View {
             relay: self.settings.relay.clone(),
             official_relay: Relay::hk(),
+            legacy_relay: Relay::legacy(),
+            settings_error: self.settings_error.clone(),
+            credential: self.credential.label(),
+            authentication: self.login.lock().unwrap().clone(),
             frpc_available: self.resources.join("frpc").is_file(),
             tunnels,
             profiles: self
@@ -377,7 +396,11 @@ impl Manager {
                     local_port: if profile.direction == Direction::Send {
                         self.settings
                             .ports
-                            .get(&format!("{}/{}", profile.relay.account(), profile.name))
+                            .get(&format!(
+                                "{}/{}",
+                                profile.relay.port_namespace(),
+                                profile.name
+                            ))
                             .copied()
                     } else {
                         None
@@ -388,7 +411,7 @@ impl Manager {
     }
 
     fn reserve(&mut self, name: &str) -> Result<TcpListener, String> {
-        let key = format!("{}/{}", self.settings.relay.account(), name);
+        let key = format!("{}/{}", self.settings.relay.port_namespace(), name);
         let requested = self.settings.ports.get(&key).copied().unwrap_or_default();
         let bind = |port| TcpListener::bind(("127.0.0.1", port));
         if requested != 0 {
@@ -425,6 +448,9 @@ impl Manager {
 
     pub fn start(&mut self, input: TunnelInput) -> Result<String, String> {
         input.validate()?;
+        if let Some(error) = &self.settings_error {
+            return Err(error.clone());
+        }
         if input.expected_relay != self.settings.relay {
             return Err("The selected relay changed. Refresh and verify the connection.".into());
         }
@@ -439,7 +465,10 @@ impl Manager {
         if !self.resources.join("frpc").is_file() {
             return Err("Reinstall WorkCody with its FRP helper.".into());
         }
-        let credential = self.settings.relay.credential()?;
+        self.sync_credential();
+        let credential = self.settings.relay.credential().inspect_err(|error| {
+            *self.login.lock().unwrap() = Some(Login::new(Instant::now(), Some(error.clone())));
+        })?;
         let mut reserved = None;
         let port = match input.direction {
             Direction::Send => {
@@ -465,45 +494,14 @@ impl Manager {
         let public = client_config(&self.settings.relay, &self.resources, credential.is_some());
         let private = input.private_config(port);
         drop(reserved);
-        let (mut child, config) = spawn(
+        let (child, config) = spawn(
             &self.resources,
             &public,
             &private,
             credential.as_deref(),
             false,
         )?;
-        let stdout = child.stdout.take().expect("frpc stdout is piped");
-        let status = Arc::new(Mutex::new(Status::Starting));
-        let output_status = status.clone();
-        thread::spawn(move || {
-            // FRP has consumed the public configuration before emitting startup messages.
-            let mut config = Some(config);
-            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                config.take();
-                let mut state = output_status.lock().unwrap();
-                if line.contains("start error:") || line.contains("login to the server failed") {
-                    *state = Status::Failed;
-                    break;
-                } else if line.contains("start visitor success")
-                    || line.contains("start proxy success")
-                {
-                    *state = Status::Running;
-                } else if line.contains("try to connect to server")
-                    || line.contains("control connection closed")
-                {
-                    *state = Status::Starting;
-                }
-            }
-            *output_status.lock().unwrap() = Status::Failed;
-        });
-        let session = Session {
-            child,
-            status,
-            name: input.name,
-            direction: input.direction,
-            port,
-            starting_since: Some(Instant::now()),
-        };
+        let session = Session::new(child, config, input, port, self.login.clone());
         let id = Uuid::new_v4().to_string();
         self.sessions.insert(id.clone(), session);
         Ok(id)
@@ -512,22 +510,20 @@ impl Manager {
     pub fn started(&mut self, id: &str) -> Result<bool, String> {
         let session = self.sessions.get_mut(id).ok_or("Tunnel was stopped.")?;
         match session.status() {
-            Status::Starting => Ok(false),
-            Status::Running => Ok(true),
-            Status::Failed => {
+            (Status::Starting, _) => Ok(false),
+            (Status::Running | Status::Reconnecting, _) => Ok(true),
+            (Status::Failed, error) => {
                 self.sessions.remove(id);
-                Err("Tunnel failed to start. Check the relay certificate and access, tunnel name and local port.".into())
+                Err(error.unwrap_or(health::START_ERROR).into())
             }
         }
     }
 
     // A previous T3 port can be acquired by a different process after T3 quits.
     pub fn maintain(&mut self, service_port: Option<u16>) {
-        for session in self.sessions.values_mut() {
-            if session.direction == Direction::Receive && service_port != Some(session.port) {
-                *session.status.lock().unwrap() = Status::Failed;
-            }
-            session.status();
+        self.sync_credential();
+        for session in self.sessions.values() {
+            session.maintain(service_port);
         }
     }
 
@@ -550,7 +546,9 @@ impl Manager {
 
 fn client_config(relay: &Relay, resources: &Path, auth: bool) -> Value {
     let mut tls = json!({"enable":true,"serverName":relay.host});
-    if *relay == Relay::hk() {
+    if *relay == Relay::legacy() {
+        tls["trustedCaFile"] = json!(resources.join("hong-kong-legacy.crt"));
+    } else if *relay == Relay::hk() {
         tls["trustedCaFile"] = json!(resources.join("hong-kong.crt"));
     } else {
         tls["useSystemCa"] = json!(true);
@@ -629,7 +627,7 @@ pub fn check_hk(resources: &Path, provision: bool) -> Result<(), String> {
     let saved = Relay::hk()
         .credential()?
         .ok_or("Missing Hong Kong relay credential.")?;
-    probe(resources, &saved)?;
+    probe(resources, &Relay::hk(), Some(&saved))?;
     println!("Hong Kong login verified using the saved credential. Control connection closed.");
     Ok(())
 }
@@ -659,7 +657,7 @@ fn provision_mac(resources: &Path) -> Result<(), String> {
     if bytes.is_empty() || bytes.len() > 4096 || bytes.iter().any(|b| b.is_ascii_control()) {
         return Err("No usable relay credential on the private pipe.".into());
     }
-    probe(resources, &bytes)?;
+    probe(resources, &relay, Some(&bytes))?;
     security_framework::passwords::set_generic_password(KEYCHAIN_SERVICE, &relay.account(), &bytes)
         .map_err(|_| "Login succeeded but Keychain did not save the credential.")?;
     let saved = relay.credential()?.ok_or("Could not read Keychain.")?;
@@ -668,36 +666,6 @@ fn provision_mac(resources: &Path) -> Result<(), String> {
     }
     println!("Hong Kong login verified. This user's Keychain entry was saved and read back.");
     Ok(())
-}
-
-fn probe(resources: &Path, token: &[u8]) -> Result<(), String> {
-    let config = client_config(&Relay::hk(), resources, true);
-    // No visitor, proxy, listener, T3 calls, or local service forwarding.
-    let (mut child, _config) = spawn(resources, &config, &json!({}), Some(token), false)?;
-    let stdout = child.stdout.take().expect("frpc stdout is piped");
-    let (send, recv) = std::sync::mpsc::channel();
-    thread::spawn(move || {
-        for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-            let outcome = if line.contains("login to server success") {
-                Ok(())
-            } else if line.contains("x509:") || line.contains("certificate") {
-                Err("The relay certificate could not be verified.")
-            } else if line.contains("token") && line.contains("error") {
-                Err("The relay rejected authentication.")
-            } else if line.contains("connect to server error") {
-                Err("FRP could not establish the control connection.")
-            } else {
-                continue;
-            };
-            let _ = send.send(outcome);
-            break;
-        }
-    });
-    let outcome = recv.recv_timeout(Duration::from_secs(15));
-    process::stop(&mut child);
-    outcome
-        .unwrap_or(Err("FRP exited or timed out before confirming login."))
-        .map_err(str::to_owned)
 }
 
 #[cfg(test)]
@@ -723,6 +691,7 @@ mod tests {
     fn frpc_checks_real_configuration_without_connecting() {
         for relay in [
             Relay::hk(),
+            Relay::legacy(),
             Relay {
                 host: "relay.example.org".into(),
                 port: 7000,
@@ -872,7 +841,18 @@ mod tests {
         let cfg = client_config(&custom, &resources(), false);
         assert_eq!(cfg["transport"]["tls"]["useSystemCa"], true);
         assert!(cfg.get("auth").is_none());
+        let cfg = client_config(&Relay::legacy(), &resources(), true);
+        assert!(cfg["transport"]["tls"]["trustedCaFile"]
+            .as_str()
+            .unwrap()
+            .ends_with("hong-kong-legacy.crt"));
         let cfg = client_config(&Relay::hk(), &resources(), true);
+        assert_eq!(cfg["serverAddr"], "hk.relay.workcody.app");
+        assert_eq!(cfg["serverPort"], 7000);
+        assert_eq!(
+            cfg["transport"]["tls"]["serverName"],
+            "hk.relay.workcody.app"
+        );
         assert!(cfg["transport"]["tls"]["trustedCaFile"]
             .as_str()
             .unwrap()

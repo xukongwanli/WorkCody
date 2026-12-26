@@ -11,6 +11,7 @@ apps/desktop/src-tauri/resources/frp-LICENSE
 
 # Local relay credential, never a project resource
 hk.token
+hk.relay.workcody.app-*.token
 
 # Linux packages and archived releases
 /artifacts/

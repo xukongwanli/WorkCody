@@ -141,3 +141,55 @@
     display: none;
   }
 }
+
+.relay-details-button {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  text-align: left;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.relay-details-button .readiness-value {
+  white-space: nowrap;
+}
+.relay-details-button:hover .readiness-label,
+.relay-details-button:hover svg {
+  color: var(--accent-text);
+}
+.relay-checks {
+  display: grid;
+  justify-items: start;
+  gap: 10px;
+  font-size: 12.5px;
+}
+.relay-checks dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: baseline;
+  width: 100%;
+  gap: 10px 18px;
+  margin: 0;
+}
+.relay-checks dd {
+  margin: 0;
+}
+.relay-checks dt,
+.relay-checks time {
+  color: var(--text-secondary);
+}
+.relay-checks time {
+  display: inline-block;
+  margin-left: 7px;
+  font-size: 11.5px;
+}
+.relay-test-action {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+.relay-test-link {
+  align-self: flex-start;
+}

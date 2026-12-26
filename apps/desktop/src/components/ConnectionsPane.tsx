@@ -135,7 +135,7 @@ export function ConnectionsPane({
               <h2 id="active-tunnels-heading" className="panel-title">
                 {strings.tunnels.heading}
               </h2>
-              <span className="count-badge">{snapshot.tunnels.length}</span>
+              <span className="count-badge">{snapshot.tunnels.filter(t => t.status === 'running').length} running</span>
             </div>
             <p className="panel-subtitle">{strings.tunnels.subheading}</p>
           </div>
@@ -164,6 +164,8 @@ export function ConnectionsPane({
               if (tunnel.status === 'running') {
                 statusClass = 'pill-ok'
                 statusLabel = strings.tunnels.statusRunning
+              } else if (tunnel.status === 'reconnecting') {
+                statusLabel = strings.tunnels.statusReconnecting
               } else if (tunnel.status === 'failed') {
                 statusClass = 'pill-err'
                 statusLabel = strings.tunnels.statusFailed
@@ -183,7 +185,7 @@ export function ConnectionsPane({
                     </div>
 
                     <div className="entity-meta-line">
-                      {tunnel.direction === 'send' ? (
+                      {tunnel.direction === 'send' && tunnel.status === 'running' ? (
                         <>
                           <span className="meta-caption">
                             {strings.tunnels.visitorEndpointLabel}:
@@ -209,13 +211,14 @@ export function ConnectionsPane({
                         </>
                       ) : (
                         <span className="meta-caption mono selectable">
-                          {strings.tunnels.receiveEndpointLabel(tunnel.localPort)}
+                          {tunnel.status === 'running' ? strings.tunnels.receiveEndpointLabel(tunnel.localPort)
+                            : `Loopback port · ${tunnel.localPort}`}
                         </span>
                       )}
                     </div>
 
                     {tunnel.status === 'failed' ? (
-                      <p className="tunnel-failed-hint">{strings.tunnels.failedHint}</p>
+                      <p className="tunnel-failed-hint">{tunnel.error ?? strings.tunnels.failedHint}</p>
                     ) : null}
                   </div>
 
@@ -224,7 +227,18 @@ export function ConnectionsPane({
                       p.relay.host === snapshot.relay?.host && p.relay.port === snapshot.relay.port) &&
                       <button className="btn btn-ghost btn-sm" onClick={() =>
                         onProfile({mode:'save',profile:{name:tunnel.name,direction:tunnel.direction}})}>Save Connection</button>}
-                    {tunnel.direction === 'send' && tunnel.status === 'running' ? (
+                    {tunnel.status === 'failed' && (
+                      <button className="btn btn-secondary btn-sm" onClick={() => {
+                        if (snapshot.relay) onProfile({
+                          mode: 'reconnect',
+                          profile: { ...tunnel, label: tunnel.name, relay: snapshot.relay },
+                        })
+                      }}>
+                        {strings.app.retry}
+                      </button>
+                    )}
+                    {tunnel.direction === 'send' && tunnel.status === 'running' &&
+                      !snapshot.links.some(link => link.tunnelName === tunnel.name && !link.expired) ? (
                       <button
                         type="button"
                         className="btn btn-secondary btn-sm"

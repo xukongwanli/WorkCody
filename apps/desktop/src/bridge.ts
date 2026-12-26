@@ -14,7 +14,8 @@ export type Tunnel = {
   direction: Direction
   name: string
   localPort: number
-  status: 'starting' | 'running' | 'failed'
+  status: 'starting' | 'running' | 'reconnecting' | 'failed'
+  error: string | null
 }
 export type LinkInput = { url: string; code: string; access: 'approval-required' | 'read-only' }
 export type Profile = {
@@ -52,6 +53,10 @@ export type Snapshot = {
   linksError: string | null
   relay: Relay | null
   officialRelay: Relay
+  legacyRelay: Relay
+  settingsError: string | null
+  credential: 'unchecked' | 'missing' | 'saved'
+  authentication: { checkedAt: number; elapsedMs: number; error: string | null } | null
   frpcAvailable: boolean
   tunnels: Tunnel[]
   profiles: Profile[]
@@ -59,6 +64,7 @@ export type Snapshot = {
 
 export const api = {
   snapshot: () => invoke<Snapshot>('snapshot'),
+  linkForUrl: (url: string) => invoke<string | null>('link_for_url', { url }),
   link: (input: LinkInput) => invoke<void>('link', { input }),
   unlink: (environmentId: string) => invoke<boolean>('unlink', { environmentId }),
   openT3: () => invoke<void>('open_t3'),
@@ -67,6 +73,8 @@ export const api = {
   saveProfile: (input: ProfileInput) => invoke<void>('save_profile', { input }),
   forgetProfile: (id: string) => invoke<void>('forget_profile', { id }),
   openReleases: () => invoke<void>('open_releases'),
+  testRelay: (input: Relay) => invoke<void>('test_relay', { input }),
+  moveHkProfiles: () => invoke<void>('move_hk_profiles'),
   saveRelay: (input: Relay) => invoke<void>('save_relay', { input }),
   startTunnel: (input: TunnelInput) => invoke<void>('start_tunnel', { input }),
   stopTunnel: (id: string) => invoke<void>('stop_tunnel', { id }),

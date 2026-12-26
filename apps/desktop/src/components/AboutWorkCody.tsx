@@ -41,10 +41,11 @@ interface Props {
   change: (patch: Partial<Preferences>) => void
   snapshot: Snapshot | null
   onSaveRelay: (relay: Relay) => Promise<void>
+  onChanged: () => Promise<Snapshot>
   storageError: boolean
 }
 
-export function AboutWorkCody({ preferences, change, snapshot, onSaveRelay, storageError }: Props) {
+export function AboutWorkCody({ preferences, change, snapshot, onSaveRelay, onChanged, storageError }: Props) {
   const dialog = useRef<HTMLDialogElement>(null)
   const [section, setSection] = useState<Section>('About')
   const [openError, setOpenError] = useState('')
@@ -64,13 +65,14 @@ export function AboutWorkCody({ preferences, change, snapshot, onSaveRelay, stor
   useEffect(() => {
     function menuAction(event: Event) {
       if (event.type === 'workcody-settings') show('General')
+      else if (event.type === 'workcody-relay') show('Relay Server')
       else if (event.type === 'workcody-about') show('About')
       else {
         show('Updates')
         if (dialog.current?.open) void check(true)
       }
     }
-    const events = ['workcody-about', 'workcody-updates', 'workcody-settings']
+    const events = ['workcody-about', 'workcody-updates', 'workcody-settings', 'workcody-relay']
     for (const name of events) window.addEventListener(name, menuAction)
     return () => {
       for (const name of events) window.removeEventListener(name, menuAction)
@@ -199,7 +201,7 @@ export function AboutWorkCody({ preferences, change, snapshot, onSaveRelay, stor
                   Choose the server for private STCP tunnels. Stop active tunnels before switching
                   servers.
                 </p>
-                <RelaySection variant="flow" snapshot={snapshot} onSaveRelay={onSaveRelay} />
+                <RelaySection variant="settings" onChanged={onChanged} snapshot={snapshot} onSaveRelay={onSaveRelay} />
               </>
             ) : (
               <p>Waiting for local settings…</p>

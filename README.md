@@ -1,8 +1,8 @@
-# WorkCody 0.1.3
+# WorkCody 0.1.4
 
 WorkCody helps people link T3 Code environments on Apple Silicon Macs and Ubuntu ARM64 desktops. The English UI shows live local readiness, outbound T3 links and managed FRP tunnels. Project selection, approvals, task delegation and results stay in T3 Code.
 
-[Latest public release](https://github.com/xukongwanli/WorkCody/releases/latest) · [Changes in 0.1.3](releases/v0.1.3.md)
+[Latest public release](https://github.com/xukongwanli/WorkCody/releases/latest) · [Changes in 0.1.4](releases/v0.1.4.md)
 
 ## Settings and updates
 
@@ -15,6 +15,25 @@ Click the toolbar version or choose **Settings → Updates**. On macOS, the **Wo
 - **Download Update** downloads the matching ARM64 installer. WorkCody rechecks the release, compares the file size and SHA-256 digest with the public GitHub asset metadata and saves it to Downloads. It preserves a different file with the same name. If GitHub supplies no matching digest or installer, use **GitHub Releases** to review the available files.
 - Integrity checking relies on GitHub metadata. Independent publisher signature verification is still pending. Quit WorkCody before installing manually. Quitting stops managed tunnels.
 - If you are upgrading from 0.1.2, download the matching installer directly from GitHub.
+
+## Hong Kong migration and diagnostics
+
+The new **Hong Kong** preset uses `hk.relay.workcody.app:7000` with a dedicated pinned TLS certificate. The official relay is for controlled operator tests only. Personal invitations and separate device revocation are still in design. For everyday use without this access, choose Direct or a trusted custom relay.
+
+Select the relay row in the sidebar or open **Settings → Relay Server**. **Credential** describes local storage. **Authentication** shows the last login result in this app session, with the time and duration. Changing the server or credential clears that result. **Active Tunnels** counts running tunnels. **Test Connection** opens a TLS control connection, attempts login, then disconnects without forwarding a port or creating a T3 link. If the test fails, check the reported step. A saved credential alone does not establish connectivity.
+
+### Moving from 0.1.3
+
+1. Keep the old server available and confirm the new operator credential works with `--check-hk` on both devices. Existing installs keep the selected relay. Custom servers keep their own settings. The old address and the new domain have separate credentials and TLS certificates.
+2. Coordinate the switch with the other device. Stop all managed tunnels before switching servers. In **Relay Server**, select **Change → Use Hong Kong → Save Relay**, then **Test Connection**. Changing the selected relay leaves existing shortcuts on their saved servers.
+3. Under **Saved Connections**, edit one shortcut and choose **Use selected relay**. To move all legacy Hong Kong shortcuts together, choose **Move Saved Connections** in the relay settings after a successful login. A conflict blocks the move. Visitor ports follow the logical Hong Kong relay, including ports still reserved after forgetting a shortcut. If a port is busy, close its other listener and retry.
+4. Reconnect the receiver, then the sender with the original tunnel name and STCP secret. Confirm the original loopback address, T3 link, reachability and task result in T3 Code. Old and new servers cannot carry opposite ends of one tunnel. No pairing happens automatically.
+
+On the first write of legacy settings WorkCody saves a credential-free `relay.pre-hk.json` beside `relay.json`. The directory is `~/Library/Application Support/app.workcody.desktop/` on macOS or `$XDG_CONFIG_HOME/app.workcody.desktop/` on Linux (default `~/.config/app.workcody.desktop/`). To roll back before the operator retires the old server, quit on both devices, preserve the newer file separately and copy the backup over `relay.json` before reopening. Keep the old credentials for this window. Restore the backup before downgrading to 0.1.3 because it cannot read the new Hong Kong reservation keys. The backup is never overwritten automatically.
+
+### Recovery while open
+
+FRPC retries an established tunnel with increasing delays. WorkCody shows **Reconnecting** and allows 90 seconds for recovery. It keeps the original visitor port and rechecks the receiver's T3 service. If the deadline expires, the local service changes, access is rejected or the certificate or port fails validation, check the error and choose **Retry**. Enter the shared secret again. Stopping the tunnel, removing its local credential or quitting ends automatic recovery.
 
 ## Devices and saved connections
 
@@ -30,7 +49,7 @@ Use the Ubuntu ARM64 desktop package. The build targets Ubuntu 22.04 with WebKit
 
 ```sh
 cd ~/Downloads
-sudo apt install ./WorkCody_0.1.3_arm64.deb
+sudo apt install ./WorkCody_0.1.4_arm64.deb
 ```
 
 Launch **WorkCody** from the application menu or run `workcody` in your graphical session as your normal user. Start T3 Code first. For a CLI-only T3 installation with no running service, run `t3 serve` in a separate terminal. WorkCody looks in `~/.local/bin` and `~/.t3/bin` as well as the desktop PATH. **Open T3 Code** on Linux opens the verified local service in your default browser. T3 may ask you to sign in or pair the browser separately.
@@ -43,13 +62,13 @@ workcody --check-hk
 ```
 
 - **Setup** prompts without echoing the input. Paste only the private FRP server token and press Enter. Existing token contents are replaced. Setup saves the file locally without contacting the relay. Do not put the token in a command, repository, shell variable or chat.
-- **Storage** uses a plaintext file at `~/.config/workcody/hk.token`, or `$XDG_CONFIG_HOME/workcody/hk.token` when that variable names an absolute directory. Linux uses no keyring. WorkCody creates a private directory and requires a regular file owned by you with permissions `0600`. A single final newline is accepted. Processes running as your user or root can still read this file. Exclude it from shared backups.
-- **Check** uses the bundled public certificate and FRPC to verify a control login, then disconnects. It creates no visitor, proxy or T3 Link. Refresh WorkCody after setup. The UI only checks local file readiness.
+- **Storage** uses a plaintext file at `~/.config/workcody/hk.relay.workcody.app-7000.token`, or `$XDG_CONFIG_HOME/workcody/hk.relay.workcody.app-7000.token` when that variable names an absolute directory. Linux uses no keyring. WorkCody creates a private directory and requires a regular file owned by you with permissions `0600`. A single final newline is accepted. Processes running as your user or root can still read this file. Exclude it from shared backups.
+- **Check** uses the bundled public certificate and FRPC to verify a control login, then disconnects. It creates no visitor, proxy or T3 Link. Refresh WorkCody after setup. The old `hk.token` is reserved for the legacy endpoint. Setup leaves it unchanged.
 - **Remove access** by quitting WorkCody and deleting the token file. Removing the package does not erase user configuration. Do not share this operator credential with teammates. The Linux client never uses it for custom servers.
 
 ## Install on Apple Silicon
 
-Open `WorkCody_0.1.3_aarch64.dmg`, drag WorkCody into Applications and choose **Replace** if prompted. Eject the disk image and launch the copy in Applications. This development build uses an ad hoc signature and has no Apple notarization. macOS may ask you to authorize Keychain access again.
+Open `WorkCody_0.1.4_aarch64.dmg`, drag WorkCody into Applications and choose **Replace** if prompted. Eject the disk image and launch the copy in Applications. This development build uses an ad hoc signature and has no Apple notarization. If macOS blocks the first launch, verify the installer source and SHA-256 first. Follow [Apple’s first-open guidance](https://support.apple.com/guide/mac-help/open-a-mac-app-from-an-unknown-developer-mh40616/mac) and use **System Settings → Privacy & Security → Open Anyway** only for a build you trust. macOS may ask you to authorize Keychain access again.
 
 The development Mac reads a generic password in the current user's login keychain. In **Keychain Access**, search for `app.workcody.relay` and check the account against the selected server and port. The optional command `/Applications/WorkCody.app/Contents/MacOS/workcody --check-hk` verifies login without starting a tunnel. The operator-only provisioning mode accepts a private input pipe and refuses to overwrite an existing record. There is no token export in the app.
 
@@ -95,12 +114,12 @@ The Debian package and SHA-256 file go to `artifacts/linux/`. To force a fresh d
 On an Apple Silicon Mac with Docker Desktop running, use the following command in the repository root. It updates the desktop package, Rust package and both lockfiles to the given stable version. Omit the argument to rebuild the current version.
 
 ```sh
-./scripts/prepare-release.sh 0.1.3
+./scripts/prepare-release.sh 0.1.4
 ```
 
 The script runs the frontend, Rust and WebView checks on both platforms, builds the DMG locally and builds the DEB in an Ubuntu ARM64 container. Docker caches the builder image, Cargo registry, Rust target and npm downloads. The container receives an explicit list of build inputs. It has no mount of your home directory. The script leaves installed apps alone and makes no Git changes beyond working-tree file edits.
 
-Review `artifacts/release-v0.1.3/Release-notes.md`. This comes from `releases/v0.1.3.md` or a template if the source file is absent. Create a stable GitHub release tagged `v0.1.3` from your intended commit and paste the notes into the description. Upload both installers and `SHA256SUMS.txt` from the release's `assets/` directory. Mark the release as latest. Publishing is a manual step.
+Review `artifacts/release-v0.1.4/Release-notes.md`. This comes from `releases/v0.1.4.md` or a template if the source file is absent. Create a stable GitHub release tagged `v0.1.4` from your intended commit and paste the notes into the description. Upload both installers and `SHA256SUMS.txt` from the release's `assets/` directory. Mark the release as latest. Publishing is a manual step.
 
 ## Verification
 
@@ -113,15 +132,15 @@ cargo test --release --locked --manifest-path src-tauri/Cargo.toml
 cargo clippy --release --all-targets --all-features --manifest-path src-tauri/Cargo.toml -- -D warnings
 ```
 
-Two Rust tests are opt-in. Run `tests::local_installation_responds` with a live local T3 service and Codex, and `updates::tests::public_download` with network access. The latter downloads a real release installer into a temporary directory for verification. Pass the test name and `-- --ignored` to the cargo test command.
+Three Rust tests are opt-in. Run `tests::local_installation_responds` with a live local T3 service and Codex, and `updates::tests::public_download` with network access. The download test saves a real release installer in a temporary directory. For `relay::loopback`, set `WORKCODY_TEST_FRPS` to the absolute path of the matching FRPS 0.72.1 binary with OpenSSL 3 on PATH. It runs an ephemeral loopback server to check certificate rejection, reconnection, port reuse and revoked login. Pass the test name and `-- --ignored` to the cargo test command.
 
-The optional UI test uses an isolated WebView and temporary configuration, with a static display fixture for a disconnected device. It checks the device card, detail view, settings, both directions and saved connection controls at two window sizes without pairing or starting a tunnel. Normal builds exclude the test driver.
+The optional UI test uses an isolated WebView and temporary configuration, with a static display fixture for a disconnected device. It checks the device card, detail view, relay diagnostics without a credential, settings, both directions and saved connection controls at two window sizes without pairing or starting a tunnel. Normal builds exclude the test driver.
 
 ```sh
 # Linux ARM64, inside a graphical session
 npm run linux -- --features ui-check
 work=$(mktemp -d)
-dpkg-deb -x src-tauri/target/release/bundle/deb/WorkCody_0.1.3_arm64.deb "$work"
+dpkg-deb -x src-tauri/target/release/bundle/deb/WorkCody_0.1.4_arm64.deb "$work"
 "$work/usr/bin/workcody" --check-ui
 
 # macOS
@@ -131,10 +150,14 @@ npm run mac -- --features ui-check
 
 The macOS UI check above intentionally leaves a development bundle in the Tauri target directory. Finish with `./scripts/build-mac.sh` from the repository root to produce a clean distribution. Set `WORKCODY_UI_RELEASE=current` or `WORKCODY_UI_RELEASE=available` for a live assertion on the public GitHub release. Without this option the tests do not require GitHub to answer.
 
+## Operating the test relay
+
+The [operator guide](releases/hk-operations.md) covers first installation on a dedicated host, credential handling, migration and retirement. Packaging never deploys or retires a server.
+
 ## Scope
 
 - The adapter targets T3 CLI 0.1.17 and checks local runtime metadata against the live environment ID. CLI changes can require updates. Pairing input goes through stdin.
 - A detected Codex version only confirms the executable runs. Check account access in T3 Code.
-- Normal shutdown stops managed tunnels. Local settings retain relay address and visitor port assignments. Reopening a tunnel requires its secret again. Network recovery while running depends on FRPC.
+- Normal shutdown stops managed tunnels. Local settings retain relay address and visitor port assignments. Reopening a tunnel requires its secret again. Recovery uses the running FRPC process. A failed helper needs a manual retry.
 - Personal invitations, per-device relay authorization, team discovery, persistent resume, Git and SMB inspection, distribution signing and multi-device acceptance remain open.
-- Reserve the complete directed cycle, independent revocation, parallel delegation, project checks and network-switch scenarios in `REQUIREMENTS.md` for three real machines. Do not simulate a third machine on two devices.
+- Reserve the complete directed cycle, independent revocation, parallel delegation, project checks and network-switch scenarios for three real machines. Do not simulate a third machine on two devices.

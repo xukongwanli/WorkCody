@@ -1,19 +1,13 @@
 import { Laptop, Settings } from 'lucide-react'
-import type { Relay, Snapshot } from '../bridge'
+import type { Snapshot } from '../bridge'
 import { strings } from '../strings'
-import { RelaySection } from './RelaySection'
+import { RelaySummary } from './RelaySection'
 
 export interface ReadinessSidebarProps {
   snapshot: Snapshot
-  onSaveRelay: (relay: Relay) => Promise<void>
-  onNotice: (message: string) => void
 }
 
-export function ReadinessSidebar({
-  snapshot,
-  onSaveRelay,
-  onNotice,
-}: ReadinessSidebarProps) {
+export function ReadinessSidebar({ snapshot }: ReadinessSidebarProps) {
   const coreReady =
     snapshot.serviceReady && Boolean(snapshot.t3Version) && Boolean(snapshot.codexVersion)
 
@@ -144,12 +138,7 @@ export function ReadinessSidebar({
           </div>
 
           <div className="readiness-item">
-            <RelaySection
-              variant="sidebar"
-              snapshot={snapshot}
-              onSaveRelay={onSaveRelay}
-              onSaved={onNotice}
-            />
+            <RelaySummary snapshot={snapshot} />
           </div>
         </div>
       </div>

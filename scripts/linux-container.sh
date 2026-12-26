@@ -11,16 +11,18 @@ container=$(docker run --platform linux/arm64 -d \
 trap 'docker rm -f "$container" >/dev/null' EXIT
 tar --no-xattrs -cf - scripts/{build-linux,prepare-frpc}.sh \
   apps/desktop/{package.json,package-lock.json,index.html,public,src,tests,tsconfig.json,vite.config.ts} \
-  apps/desktop/src-tauri/{Cargo.toml,Cargo.lock,build.rs,icons,resources/hong-kong.crt,src,tauri*.json} \
+  apps/desktop/src-tauri/{Cargo.toml,Cargo.lock,build.rs,icons,resources/hong-kong.crt,resources/hong-kong-legacy.crt,src,tauri*.json} \
   | docker exec -i "$container" tar --warning=no-unknown-keyword -xf -
 docker exec "$container" bash -ec '
-  ./scripts/prepare-frpc.sh
+  export WORKCODY_TEST_FRPS=/tmp/workcody-test-frps
+  ./scripts/prepare-frpc.sh --test-server
   cd apps/desktop
   npm ci --no-fund --no-audit
   npm test
   npm run build
   cd src-tauri
   cargo test --locked --release
+  cargo test --locked --release relay::loopback -- --ignored
   cargo clippy --locked --release --all-targets --all-features -- -D warnings
   cd ..
   npm run linux -- --features ui-check

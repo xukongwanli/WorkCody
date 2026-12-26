@@ -26,6 +26,8 @@ pub struct Link {
     pub tunnel_name: Option<String>,
     #[serde(skip)]
     pub visitor_port: Option<u16>,
+    #[serde(skip)]
+    origin: Option<String>,
     last_connected: Option<String>,
     t3_version: Option<String>,
     pub id: String,
@@ -103,11 +105,13 @@ pub(crate) fn parse_links(data: &[u8]) -> Option<Vec<Link>> {
                 }
             });
             let visitor_port = origin
+                .as_ref()
                 .filter(|url| url.scheme() == "http" && url.host_str() == Some("127.0.0.1"))
                 .and_then(|url| url.port());
             Some(Link {
                 method,
                 visitor_port,
+                origin: origin.map(|url| url.origin().ascii_serialization()),
                 tunnel_name: None,
                 last_connected: item["lastReachedAt"].as_str().map(str::to_owned),
                 t3_version: item["t3Version"]
@@ -126,6 +130,27 @@ pub(crate) fn parse_links(data: &[u8]) -> Option<Vec<Link>> {
             })
         })
         .collect()
+}
+
+// Keep normalized addresses in the native process. The wizard can ask for
+// the ID of a unique match without receiving T3 URLs or refreshing the CLI.
+#[derive(Default)]
+pub struct LinkIndex(Vec<(String, String)>);
+
+impl LinkIndex {
+    pub fn refresh(&mut self, links: &[Link]) {
+        self.0 = links
+            .iter()
+            .filter_map(|link| Some((link.origin.clone()?, link.id.clone())))
+            .collect();
+    }
+
+    pub fn lookup(&self, raw: &str) -> Option<String> {
+        let candidate = endpoint(raw).ok()?;
+        let mut hits = self.0.iter().filter(|(origin, _)| origin == &candidate);
+        let (_, id) = hits.next()?;
+        hits.next().is_none().then(|| id.clone())
+    }
 }
 
 fn list(path: &Path) -> Result<Vec<Link>, String> {
@@ -286,6 +311,26 @@ mod tests {
         assert!(links[1].method.is_none());
         assert!(!serde_json::to_string(&links).unwrap().contains("12345"));
     }
+    #[test]
+    fn only_unique_normalized_origins_identify_a_link() {
+        let mut index = LinkIndex::default();
+        let links = parse_links(br#"[{"environmentId":"one","label":"Desk","urls":["https://example.org/"]},{"environmentId":"two","label":"Other","urls":["https://example.org"]}]"#).unwrap();
+        index.refresh(&links[..1]);
+        assert_eq!(
+            index.lookup("https://EXAMPLE.ORG:443").as_deref(),
+            Some("one")
+        );
+        assert!(index.lookup("https://example.org:8443").is_none());
+        assert!(index.lookup("https://example.org/?token=ignored").is_none());
+        assert!(!serde_json::to_string(&links)
+            .unwrap()
+            .contains("example.org"));
+        index.refresh(&links);
+        assert!(index.lookup("https://example.org").is_none());
+        index.refresh(&[]);
+        assert!(index.lookup("https://example.org").is_none());
+    }
+
     #[test]
     fn status_is_not_inferred_from_saved_links() {
         let links = parse_links(

@@ -34,7 +34,7 @@ impl Snapshot {
         Self {
             platform: std::env::consts::OS,
             #[cfg(target_os = "linux")]
-            hk_token_present: Some(linux_token::load().is_ok()),
+            hk_token_present: Some(relay.hk_token_present()),
             #[cfg(target_os = "macos")]
             hk_token_present: None,
             local,
@@ -52,9 +52,12 @@ async fn background<T: Send + 'static>(
 }
 
 #[tauri::command]
-async fn snapshot(state: tauri::State<'_, Shared>) -> Result<Snapshot, String> {
+async fn snapshot(
+    state: tauri::State<'_, Shared>,
+    index: tauri::State<'_, Mutex<t3::LinkIndex>>,
+) -> Result<Snapshot, String> {
     let manager = state.inner().clone();
-    background(move || {
+    let snapshot = background(move || {
         #[cfg(feature = "ui-check")]
         if ui_check::enabled() {
             return Ok(Snapshot::new(
@@ -76,7 +79,14 @@ async fn snapshot(state: tauri::State<'_, Shared>) -> Result<Snapshot, String> {
         let relay = manager.view();
         Ok(Snapshot::new(local, relay))
     })
-    .await
+    .await?;
+    index.lock().unwrap().refresh(&snapshot.local.links);
+    Ok(snapshot)
+}
+
+#[tauri::command]
+fn link_for_url(url: String, index: tauri::State<'_, Mutex<t3::LinkIndex>>) -> Option<String> {
+    index.lock().unwrap().lookup(&url)
 }
 
 #[tauri::command]
@@ -119,6 +129,18 @@ async fn open_t3() -> Result<(), String> {
 async fn save_relay(input: Relay, state: tauri::State<'_, Shared>) -> Result<(), String> {
     let state = state.inner().clone();
     background(move || state.lock().unwrap().save(input)).await
+}
+
+#[tauri::command]
+async fn test_relay(input: Relay, state: tauri::State<'_, Shared>) -> Result<(), String> {
+    let state = state.inner().clone();
+    background(move || Manager::test_connection(&state, input)).await
+}
+
+#[tauri::command]
+async fn move_hk_profiles(state: tauri::State<'_, Shared>) -> Result<(), String> {
+    let state = state.inner().clone();
+    background(move || state.lock().unwrap().move_hk_profiles()).await
 }
 
 #[tauri::command]
@@ -247,6 +269,7 @@ fn main() {
             let manager = Manager::load(config, app.path().resource_dir()?.join("resources"));
             let state = Arc::new(Mutex::new(manager));
             app.manage(state.clone());
+            app.manage(Mutex::new(t3::LinkIndex::default()));
             #[cfg(feature = "ui-check")]
             if ui_check::enabled() {
                 ui_check::start(app.handle().clone());
@@ -262,6 +285,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             snapshot,
+            link_for_url,
             link,
             unlink,
             open_t3,
@@ -269,6 +293,8 @@ fn main() {
             download_update,
             open_releases,
             save_relay,
+            test_relay,
+            move_hk_profiles,
             save_profile,
             forget_profile,
             start_tunnel,

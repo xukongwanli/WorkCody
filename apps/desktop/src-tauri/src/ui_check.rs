@@ -97,6 +97,21 @@ fn run(window: &WebviewWindow) -> Result<(), &'static str> {
             ))
             .map_err(|_| "resize")?;
         for (step, script) in [
+            ("open relay details", "document.querySelector('.relay-details-button').click(); true"),
+            ("relay states", r#"(() => {
+                const dialog = document.querySelector('dialog[open]');
+                return !!dialog && dialog.innerText.includes('hk.relay.workcody.app:7000') &&
+                  dialog.querySelector('.relay-checks dd').innerText === 'Missing' &&
+                  /Not checked|Failed/.test(dialog.querySelector('.relay-checks').innerText) &&
+                  dialog.querySelector('.relay-checks dd:last-child').innerText === '0';
+            })()"#),
+            ("test without a credential", "document.querySelector('.relay-test-action button').click(); true"),
+            ("failed test does not start a tunnel", r#"(() => {
+                const panel = document.querySelector('.relay-checks');
+                return panel.innerText.includes('Failed') && !!panel.querySelector('time') &&
+                   panel.querySelector('dd:last-child').innerText === '0' && !!panel.querySelector('[role=alert]');
+            })()"#),
+            ("close relay", "document.querySelector('.close-about').click(); true"),
             (
                 "settings", "document.querySelector('#settings-button').click(); true"
             ),
@@ -138,6 +153,17 @@ fn run(window: &WebviewWindow) -> Result<(), &'static str> {
                 "outbound form",
                 r#"Boolean(document.querySelector('.access-grid [aria-checked="true"]') && document.querySelector('input[type=password]'))"#,
             ),
+            ("wizard", "document.querySelectorAll('.wizard-step').length === 3 && document.querySelectorAll('.credential-card').length === 3"),
+            ("show two-way checklist", "document.querySelector('.one-way-callout-bar button').click(); true"),
+            ("separate grants", "document.querySelectorAll('.twoway-leg').length === 2"),
+            ("close two-way checklist", "document.querySelector('.one-way-callout-bar button').click(); true"),
+            ("match direct link", r#"(() => {
+                const field = document.querySelector('input[name=targetUrl]');
+                Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(field,'https://EXAMPLE.ORG:443/');
+                field.dispatchEvent(new Event('input',{bubbles:true}));
+                return true;
+            })()"#),
+            ("skip pairing", "!!document.querySelector('.skip-pairing-card') && !document.querySelector('.access-grid')"),
             (
                 "outbound relay",
                 r#"document.querySelectorAll('.segmented-btn')[1].click(); true"#,
@@ -157,6 +183,7 @@ fn run(window: &WebviewWindow) -> Result<(), &'static str> {
                 return true;
             })()"#),
             ("save profile", "document.querySelector('.profile-editor button[type=submit]').click(); true"),
+            ("reconnect recommended", "!!document.querySelector('.reconnect-priority-panel')"),
             ("list profiles", "document.querySelector('#tab-connections').click(); true"),
             ("reconnect prompt", "document.querySelector('.profile-actions .btn-secondary').click(); true"),
             ("fresh secret required", "document.querySelector('.profile-editor input[type=password]').value === ''"),
@@ -188,6 +215,12 @@ fn run(window: &WebviewWindow) -> Result<(), &'static str> {
             ),
         ] {
             thread::sleep(Duration::from_millis(140));
+            if matches!(step, "failed test does not start a tunnel" | "skip pairing" | "reconnect recommended") {
+                for _ in 0..15 {
+                    if check(window, script) { break; }
+                    thread::sleep(Duration::from_millis(100));
+                }
+            }
             if !check(window, script) {
                 return Err(step);
             }

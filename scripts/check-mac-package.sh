@@ -21,4 +21,5 @@ test "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" = ap
 test "$(plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist")" = "$version"
 test -x "$app/Contents/Resources/resources/frpc"
 test -s "$app/Contents/Resources/resources/hong-kong.crt"
+test -s "$app/Contents/Resources/resources/hong-kong-legacy.crt"
 printf 'Verified WorkCody %s, Applications shortcut and cleanup.\n' "$version"

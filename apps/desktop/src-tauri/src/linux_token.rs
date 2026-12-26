@@ -17,15 +17,15 @@ const SETUP_HINT: &str =
     "Run workcody --setup-hk as your desktop user to set up the Hong Kong relay.";
 const INVALID: &str = "Expected a single FRP token of 1–4096 bytes, without whitespace.";
 const INSECURE: &str =
-    "Use a regular hk.token file owned by you with mode 0600 in a private workcody directory.";
+    "Use a regular relay token file owned by you with mode 0600 in a private workcody directory.";
 
-fn path() -> Result<PathBuf, String> {
+fn path(legacy: bool) -> Result<PathBuf, String> {
     let base = env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
         .or_else(|| process::home().map(|p| p.join(".config")))
         .ok_or("Cannot locate the current user's config directory.")?;
-    Ok(base.join("workcody/hk.token"))
+    Ok(base.join("workcody").join(filename(legacy)))
 }
 
 fn check_directory(dir: &Path) -> Result<(), String> {
@@ -74,8 +74,16 @@ fn read(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-pub fn load() -> Result<Vec<u8>, String> {
-    read(&path()?)
+fn filename(legacy: bool) -> String {
+    if legacy {
+        "hk.token".into()
+    } else {
+        format!("{}-{}.token", crate::relay::HK, crate::relay::HK_PORT)
+    }
+}
+
+pub fn load(legacy: bool) -> Result<Vec<u8>, String> {
+    read(&path(legacy)?)
 }
 
 fn save(path: &Path, bytes: &[u8]) -> Result<(), String> {
@@ -102,7 +110,7 @@ pub fn setup() -> Result<(), String> {
     if geteuid().is_root() {
         return Err("Run workcody --setup-hk as your desktop user, without sudo.".into());
     }
-    let path = path()?;
+    let path = path(false)?;
     eprintln!("WorkCody will save the Hong Kong FRP token as plaintext, replacing any previous token at {} (mode 0600).", path.display());
     let secret =
         rpassword::prompt_password("FRP token (hidden, Enter to save, Ctrl+C to cancel): ")
@@ -116,6 +124,18 @@ pub fn setup() -> Result<(), String> {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn setup_never_reuses_or_replaces_the_legacy_token() {
+        let dir = tempfile::tempdir().unwrap();
+        let old = dir.path().join(filename(true));
+        let new = dir.path().join(filename(false));
+        save(&old, b"old").unwrap();
+        assert!(read(&new).is_err());
+        save(&new, b"new").unwrap();
+        assert_eq!(read(&old).unwrap(), b"old");
+        assert_eq!(read(&new).unwrap(), b"new");
+    }
 
     #[test]
     fn setup_is_private_and_invalid_input_preserves_old_file() {

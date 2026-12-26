@@ -150,7 +150,7 @@ export function App() {
 
   // Recheck running tunnels too, so losing the relay never leaves a stale green indicator.
   const hasStartingTunnel = Boolean(
-    snapshot?.tunnels.some((tunnel) => tunnel.status === 'starting'),
+    snapshot?.tunnels.some((tunnel) => tunnel.status === 'starting' || tunnel.status === 'reconnecting'),
   )
   useEffect(() => {
     const monitorLinks = snapshot?.links.length && preferences.refresh !== 'manual'
@@ -302,7 +302,7 @@ export function App() {
           <div className="toolbar-titles">
             <span className="toolbar-app-name">{strings.app.name}</span>
             <AboutWorkCody preferences={preferences} change={change} storageError={storageError}
-              snapshot={snapshot} onSaveRelay={handleSaveRelay} />
+              snapshot={snapshot} onSaveRelay={handleSaveRelay} onChanged={afterChange} />
             <span className="toolbar-divider" aria-hidden="true">
               ·
             </span>
@@ -414,11 +414,7 @@ export function App() {
         </main>
       ) : (
         <div className="app-body">
-          <ReadinessSidebar
-            snapshot={snapshot}
-            onSaveRelay={handleSaveRelay}
-            onNotice={showNotice}
-          />
+          <ReadinessSidebar snapshot={snapshot} />
 
           <main className="workspace">
             <div className="workspace-topbar">
