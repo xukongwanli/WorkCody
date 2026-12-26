@@ -1,6 +1,6 @@
 # WorkCody 0.1.3
 
-WorkCody helps people link T3 Code environments on Apple Silicon Macs and Ubuntu ARM64 desktops, including Jetson AGX Orin. The English UI shows live local readiness, outbound T3 links and managed FRP tunnels. Project selection, approvals, task delegation and results stay in T3 Code.
+WorkCody helps people link T3 Code environments on Apple Silicon Macs and Ubuntu ARM64 desktops. The English UI shows live local readiness, outbound T3 links and managed FRP tunnels. Project selection, approvals, task delegation and results stay in T3 Code.
 
 [Latest public release](https://github.com/xukongwanli/WorkCody/releases/latest) · [Changes in 0.1.3](releases/v0.1.3.md)
 
@@ -24,7 +24,7 @@ Use **Save Connection** in either STCP form or on a running tunnel. Saved entrie
 
 **Edit** changes the shortcut for future starts. Changing a visitor's name or relay may require a new T3 address. **Forget** removes the shortcut while preserving the port reservation, running tunnel and link. **Stop Tunnel** and **Unlink Machine** remain separate actions. The STCP secret and one-time T3 code are never saved in a profile.
 
-## Install on Jetson Orin
+## Install on Ubuntu ARM64
 
 Use the Ubuntu ARM64 desktop package. The build targets Ubuntu 22.04 with WebKitGTK 4.1. Run from the directory containing the downloaded package.
 
@@ -57,11 +57,11 @@ The development Mac reads a generic password in the current user's login keychai
 
 A direct HTTPS endpoint or existing local loopback forward needs no WorkCody relay. New installations contain no credentials. The Hong Kong preset uses a pinned public certificate. Check and replace it when the certificate rotates. Custom relays require a certificate trusted by the OS.
 
-For a developer's Mac to send tasks to their Orin over the optional Hong Kong relay, follow this order.
+To send tasks from a Mac to an Ubuntu ARM64 desktop over the optional Hong Kong relay, follow these steps.
 
-1. On Orin select **New Connection**, choose the receiving direction and select the private STCP tunnel. Confirm the detected T3 service. Pick a unique tunnel name and generate a random tunnel secret. Save these privately before starting. Keep WorkCody open on both devices.
+1. On the Ubuntu desktop, select **New Connection**, choose the receiving direction and select the private STCP tunnel. Confirm the detected T3 service. Pick a unique tunnel name and generate a random tunnel secret. Save these privately before starting. Keep WorkCody open on both devices.
 2. On the Mac choose the sending direction and the same relay. Enter that tunnel name and secret. Start the visitor and use its local loopback address as the target.
-3. On Orin review the permissions and generate a one-time pairing code in T3 Code or run `t3 pair`. Enter just the code in the Mac's pairing field. Use **Supervised** or **Read-only**. A directory choice does not isolate the filesystem. The initiating user's choice alone cannot enforce an owner-side policy.
+3. On the Ubuntu desktop, review the permissions and generate a one-time pairing code in T3 Code or run `t3 pair`. Enter just the code in the Mac's pairing field. Use **Supervised** or **Read-only**. A directory choice does not isolate the filesystem. The initiating user's choice alone cannot enforce an owner-side policy.
 4. Confirm the new link in T3 Code. Before delegating, check the target device, project path, revision, uncommitted changes or mounted share. Running FRPC alone does not confirm that the other device can execute a task.
 5. For the opposite direction use separate tunnel details and repeat the authorization. **Stop Tunnel** stops that forward. **Unlink Machine** removes the outbound T3 Link. If the receiver is unavailable, check **Sharing & access** on the receiving device to revoke its session. Other T3 routes may remain available.
 

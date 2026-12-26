@@ -3,7 +3,7 @@ set -eu
 cd "$(dirname "$0")/.."
 case "$(uname -sm)" in
   'Linux aarch64'|'Linux arm64') ;;
-  *) echo "Build the Orin package on Linux ARM64 (Ubuntu 22.04 recommended)." >&2; exit 1 ;;
+  *) echo "Build the Ubuntu ARM64 package on Linux ARM64 (Ubuntu 22.04 recommended)." >&2; exit 1 ;;
 esac
 
 root=$PWD

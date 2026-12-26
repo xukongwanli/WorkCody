@@ -248,8 +248,8 @@ pub fn open() -> Result<(), String> {
     let (port, _) = service().ok_or(
         "Start T3 Code on this device first. For a CLI installation, run t3 serve in a terminal.",
     )?;
-    // The Orin runs the T3 CLI. Open only its verified loopback origin, without
-    // putting any authentication material into a URL or the process list.
+    // Open only the verified T3 loopback origin. Keep authentication material
+    // out of the URL and the process list.
     let url = format!("http://127.0.0.1:{port}/");
     crate::process::open_browser(&url)
 }
